@@ -243,8 +243,7 @@ jobs:
 
             sed -i 's/-dirty//g' kernel/Kbuild
           else
-            echo "✅ Stock variant selected, skipping KernelSU setup"
-            exit 1
+            echo "✅ None variant selected, skipping KernelSU setup"
           fi
           
       - name: Enable Smartutil Sched
