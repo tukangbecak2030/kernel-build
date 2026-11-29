@@ -408,36 +408,85 @@ jobs:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
           MESSAGE_THREAD_ID: ${{ secrets.MESSAGE_THREAD_ID }}
+          SOURCE_VARIANT: ${{ github.event.inputs.source_variant }}
+          BUILD_VARIANT: ${{ github.event.inputs.build_variant }}
+          CLANG_CHOICE: ${{ github.event.inputs.clang_choice }}
+          KSU_VERSION: ${{ env.KSUVER }}
+          KERNEL_VERSION_STR: ${{ env.KERNEL_FULL_VERSION }}
         run: |
           BUILD_END=$(date +%s)
           BUILD_DUR=$((BUILD_END - BUILD_START))
           BUILD_MIN=$((BUILD_DUR / 60))
           BUILD_SEC=$((BUILD_DUR % 60))
 
-          cat > /tmp/tg_caption.html <<EOF
-          <b>Kernel Build Successful!</b>
-
-          <b>👤 Author:</b> @Artecxyz
-          <b>📆 Build Time:</b> $(date "+%H:%M:%S - %d/%m/%Y")
-          <b>🕒 Build Speed:</b> ${BUILD_MIN} minutes ${BUILD_SEC} second
-          <b>📦 Variant:</b> ${{ github.event.inputs.build_variant }} (ver ${{ env.KSUVER }})
-          <b>🌐 Kernel version:</b> ${{ env.KERNEL_FULL_VERSION }}
-          <b>🔧 Toolchain:</b> ${{ github.event.inputs.clang_choice }} Clang
-          EOF
-
-          ZIP_PATH=$(ls kernel_workspace/${{ github.event.inputs.source_variant }}-GKI-*.zip 2>/dev/null | head -n 1)
-          if [ -z "$ZIP_PATH" ]; then
+          ZIP_PATH=$(ls kernel_workspace/"${SOURCE_VARIANT}"-GKI-*.zip 2>/dev/null | head -n 1)
+          if [ -z "${ZIP_PATH:-}" ]; then
             echo "⚠️ ZIP not found, skipping upload."
             exit 0
           fi
-          echo "📦 File: $ZIP_PATH ($(du -h "$ZIP_PATH" | cut -f1))"
+          ZIP_NAME=$(basename "${ZIP_PATH}")
+          ZIP_SIZE=$(du -h "${ZIP_PATH}" | cut -f1)
+          echo "📦 File: ${ZIP_NAME} (${ZIP_SIZE})"
 
-          curl -sS -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendDocument" \
-            -F chat_id="${CHAT_ID}" \
-            -F message_thread_id="${MESSAGE_THREAD_ID}" \
-            -F document=@"${ZIP_PATH}" \
-            -F caption="</tmp/tg_caption.html" \
-            -F parse_mode="HTML"
+          VARIANT_INFO="${BUILD_VARIANT:-None}"
+          if [ -n "${KSU_VERSION:-}" ]; then
+            VARIANT_INFO="${VARIANT_INFO} (ver ${KSU_VERSION})"
+          fi
+
+          # Build caption tanpa indentasi (spasi di awal baris bikin teks jadi
+          # "block" di Telegram) dan tanpa tag yang memicu spoiler/quote.
+          CAPTION_HTML=$(printf '%s\n' \
+            "<b>✅ Kernel Build Successful!</b>" \
+            "<b>👤 Author:</b> Artecxyz" \
+            "<b>📆 Build Time:</b> $(TZ=Asia/Jakarta date '+%H:%M:%S WIB - %d/%m/%Y')" \
+            "<b>🕒 Build Speed:</b> ${BUILD_MIN} min ${BUILD_SEC} sec" \
+            "<b>📦 Variant:</b> ${VARIANT_INFO}" \
+            "<b>🌐 Kernel version:</b> ${KERNEL_VERSION_STR}" \
+            "<b>🔧 Toolchain:</b> ${CLANG_CHOICE} Clang" \
+            "<b>💾 File:</b> ${ZIP_NAME} (${ZIP_SIZE})")
+
+          # Jaga-jaga kalau ada karakter yang bikin Telegram menolak HTML
+          CAPTION_PLAIN=$(printf '%s\n' "${CAPTION_HTML}" | sed -e 's/<[^>]*>//g')
+
+          # Telegram membatasi caption dokumen maksimal 1024 karakter
+          CAPTION_HTML=${CAPTION_HTML:0:1024}
+          CAPTION_PLAIN=${CAPTION_PLAIN:0:1024}
+
+          THREAD_ARGS=()
+          if [ -n "${MESSAGE_THREAD_ID:-}" ]; then
+            THREAD_ARGS=(-F "message_thread_id=${MESSAGE_THREAD_ID}")
+          fi
+
+          send_doc() {
+            local parse_mode="$1"
+            local caption="$2"
+            local args=(
+              -sS -X POST
+              "https://api.telegram.org/bot${BOT_TOKEN}/sendDocument"
+              -F "chat_id=${CHAT_ID}"
+              -F "document=@${ZIP_PATH};filename=${ZIP_NAME};type=application/zip"
+              --form-string "caption=${caption}"
+            )
+            if [ -n "${parse_mode}" ]; then
+              args+=(-F "parse_mode=${parse_mode}")
+            fi
+            curl "${args[@]}" "${THREAD_ARGS[@]}"
+          }
+
+          RESP=$(send_doc "HTML" "${CAPTION_HTML}")
+          echo "Telegram response: ${RESP}"
+
+          if ! printf '%s' "${RESP}" | grep -Eq '"ok"[[:space:]]*:[[:space:]]*true'; then
+            echo "::warning::HTML caption rejected, retrying as plain text."
+            RESP=$(send_doc "" "${CAPTION_PLAIN}")
+            echo "Telegram response (plain): ${RESP}"
+          fi
+
+          if printf '%s' "${RESP}" | grep -Eq '"ok"[[:space:]]*:[[:space:]]*true'; then
+            echo "✅ Telegram notification sent."
+          else
+            echo "::warning::Telegram send failed: ${RESP}"
+          fi
 
       - name: 📦 Save Cache
         uses: actions/cache/save@v6
