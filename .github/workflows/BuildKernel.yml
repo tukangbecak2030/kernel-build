@@ -6,7 +6,7 @@ on:
       source_variant:
         description: "Select source variant"
         required: true
-        default: "RedPanda"
+        default: "Quantum"
         type: choice
         options:
           - Testing
