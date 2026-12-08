@@ -10,8 +10,6 @@ on:
         type: choice
         options:
           - Testing
-          - RedPanda
-          - Quantum
       build_variant:
         description: "Select build variant"
         required: true
@@ -48,9 +46,7 @@ permissions:
 
 env:
   TZ: 'Asia/Jakarta'
-  KERNEL_REPO_TEST: https://github.com/anakayambakar/kernel
-  KERNEL_REPO_REDPANDA: https://${{ secrets.KERNEL_REPO_TOKEN }}@github.com/Artecxyz/RedPanda-kernel.git
-  KERNEL_REPO_QUANTUM: https://${{ secrets.KERNEL_REPO_TOKEN }}@github.com/Artecxyz/Quantum-kernel.git
+  KERNEL_REPO_TEST: https://github.com/tukangbecak2030/kernel
   KSU_FINA_EXPECTED_SIZE: "0x02cc"
   KSU_FINA_EXPECTED_HASH: "2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458"
   KSU_PRESET_MANAGER_MASK: "0xfe"
@@ -85,14 +81,6 @@ jobs:
         run: |
           if [ "${{ github.event.inputs.source_variant }}" = "Testing" ]; then
             git clone --depth=1 "$KERNEL_REPO_TEST" kernel_workspace
-            KERNEL_DEFCONFIG="redpanda_defconfig"
-            echo "KERNEL_DEFCONFIG=$KERNEL_DEFCONFIG" >> $GITHUB_ENV
-          elif [ "${{ github.event.inputs.source_variant }}" = "RedPanda" ]; then
-            git clone --depth=1 "$KERNEL_REPO_REDPANDA" kernel_workspace
-            KERNEL_DEFCONFIG="redpanda_defconfig"
-            echo "KERNEL_DEFCONFIG=$KERNEL_DEFCONFIG" >> $GITHUB_ENV
-          elif [ "${{ github.event.inputs.source_variant }}" = "Quantum" ]; then
-            git clone --depth=1 "$KERNEL_REPO_QUANTUM" kernel_workspace
             KERNEL_DEFCONFIG="gki_defconfig"
             echo "KERNEL_DEFCONFIG=$KERNEL_DEFCONFIG" >> $GITHUB_ENV
           fi
