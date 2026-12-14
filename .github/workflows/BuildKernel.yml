@@ -436,7 +436,7 @@ jobs:
             "<b>🕒 Build Speed:</b> ${BUILD_MIN} min ${BUILD_SEC} sec" \
             "<b>📦 Variant:</b> ${VARIANT_INFO}" \
             "<b>🌐 Kernel version:</b> ${KERNEL_VERSION_STR}" \
-            "<b>🔧 Toolchain:</b> ${CLANG_CHOICE} Clang"
+            "<b>🔧 Toolchain:</b> ${CLANG_CHOICE} Clang")
 
           CAPTION_PLAIN=$(printf '%s\n' "${CAPTION_HTML}" | sed -e 's/<[^>]*>//g')
 
