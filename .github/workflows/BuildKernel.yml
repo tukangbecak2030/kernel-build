@@ -436,13 +436,10 @@ jobs:
             "<b>🕒 Build Speed:</b> ${BUILD_MIN} min ${BUILD_SEC} sec" \
             "<b>📦 Variant:</b> ${VARIANT_INFO}" \
             "<b>🌐 Kernel version:</b> ${KERNEL_VERSION_STR}" \
-            "<b>🔧 Toolchain:</b> ${CLANG_CHOICE} Clang" \
-            "<b>💾 File:</b> ${ZIP_NAME} (${ZIP_SIZE})")
+            "<b>🔧 Toolchain:</b> ${CLANG_CHOICE} Clang"
 
-          # Jaga-jaga kalau ada karakter yang bikin Telegram menolak HTML
           CAPTION_PLAIN=$(printf '%s\n' "${CAPTION_HTML}" | sed -e 's/<[^>]*>//g')
 
-          # Telegram membatasi caption dokumen maksimal 1024 karakter
           CAPTION_HTML=${CAPTION_HTML:0:1024}
           CAPTION_PLAIN=${CAPTION_PLAIN:0:1024}
 
