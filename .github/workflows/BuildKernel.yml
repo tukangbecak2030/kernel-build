@@ -54,7 +54,6 @@ env:
   TZ: 'Asia/Jakarta'
   KERNEL_REPO_TEST: https://github.com/tukangbecak2030/kernel
   KERNEL_REPO_QUANTUM: https://${{ secrets.KERNEL_REPO_TOKEN }}@github.com/Artecxyz/Quantum-kernel.git
-  KERNEL_BRANCH: ${{ env.KERNEL_BRANCH }}
   KSU_FINA_EXPECTED_SIZE: "0x02cc"
   KSU_FINA_EXPECTED_HASH: "2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458"
   KSU_PRESET_MANAGER_MASK: "0xfe"
@@ -87,6 +86,7 @@ jobs:
           
       - name: ⬇️ Clone kernel source
         run: |
+          BRANCH="${{ github.event.inputs.kernel_branch }}"
           if [ "${{ github.event.inputs.source_variant }}" = "Testing" ]; then
             git clone --depth=1 -b "$BRANCH" "$KERNEL_REPO_TEST" kernel_workspace
             KERNEL_DEFCONFIG="gki_defconfig"
@@ -432,6 +432,7 @@ jobs:
           CLANG_CHOICE: ${{ github.event.inputs.clang_choice }}
           KSU_VERSION: ${{ env.KSUVER }}
           KERNEL_VERSION_STR: ${{ env.KERNEL_FULL_VERSION }}
+          KERNEL_BRANCH: ${{ env.KERNEL_BRANCH }}
         run: |
           BUILD_END=$(date +%s)
           BUILD_DUR=$((BUILD_END - BUILD_START))
@@ -460,7 +461,7 @@ jobs:
             "<b>📆 Build Time:</b> $(TZ=Asia/Jakarta date '+%H:%M:%S WIB - %d/%m/%Y')" \
             "<b>🕒 Build Speed:</b> ${BUILD_MIN} min ${BUILD_SEC} sec" \
             "<b>📦 Variant:</b> ${VARIANT_INFO}" \
-            "<b>🌐 Kernel version:</b> ${KERNEL_VERSION_STR}" \
+            "<b>🌐 Kernel version:</b> ${KERNEL_VERSION_STR} (${KERNEL_BRANCH})" \
             "<b>🔧 Toolchain:</b> ${CLANG_CHOICE} Clang")
 
           CAPTION_PLAIN=$(printf '%s\n' "${CAPTION_HTML}" | sed -e 's/<[^>]*>//g')
