@@ -380,24 +380,24 @@ jobs:
           ZIP_NAME=${{ github.event.inputs.source_variant }}-GKI-${{ github.event.inputs.build_variant }}-$(date +%Y%m%d-%H%M).zip
           zip -r9 "../$ZIP_NAME" ./*
 
-          # Sign AnyKernel3 zip with AOSP whole-file OTA footer for AOSP/Lineage recoveries
-          KEY_DIR=$(mktemp -d)
-          if curl -fsSL 'https://android.googlesource.com/platform/build/+/refs/heads/main/target/product/security/testkey.x509.pem?format=TEXT' | base64 -d > "$KEY_DIR/testkey.x509.pem" \
-            && curl -fsSL 'https://android.googlesource.com/platform/build/+/refs/heads/main/target/product/security/testkey.pk8?format=TEXT' | base64 -d > "$KEY_DIR/testkey.pk8" \
-            && grep -q "BEGIN CERTIFICATE" "$KEY_DIR/testkey.x509.pem" \
-            && [ -s "$KEY_DIR/testkey.pk8" ]; then
-            echo "🔏 Signing AnyKernel3 zip with AOSP testkey..."
-          else
-            echo "::warning::Failed to fetch AOSP testkey; generating ephemeral RSA-2048 key for OTA footer signing."
-            openssl req -x509 -newkey rsa:2048 -nodes \
-              -keyout "$KEY_DIR/testkey.pk8" -out "$KEY_DIR/testkey.x509.pem" \
-              -days 3650 -subj "/CN=Artecxyz" 2>/dev/null
-          fi
-          python3 "$GITHUB_WORKSPACE/scripts/sign_ota_zip.py" \
-            "../$ZIP_NAME" "../${ZIP_NAME}.signed" \
-            "$KEY_DIR/testkey.x509.pem" "$KEY_DIR/testkey.pk8"
-          mv -f "../${ZIP_NAME}.signed" "../$ZIP_NAME"
-          rm -rf "$KEY_DIR"
+          # # Sign AnyKernel3 zip with AOSP whole-file OTA footer for AOSP/Lineage recoveries
+          # KEY_DIR=$(mktemp -d)
+          # if curl -fsSL 'https://android.googlesource.com/platform/build/+/refs/heads/main/target/product/security/testkey.x509.pem?format=TEXT' | base64 -d > "$KEY_DIR/testkey.x509.pem" \
+          #   && curl -fsSL 'https://android.googlesource.com/platform/build/+/refs/heads/main/target/product/security/testkey.pk8?format=TEXT' | base64 -d > "$KEY_DIR/testkey.pk8" \
+          #   && grep -q "BEGIN CERTIFICATE" "$KEY_DIR/testkey.x509.pem" \
+          #   && [ -s "$KEY_DIR/testkey.pk8" ]; then
+          #   echo "🔏 Signing AnyKernel3 zip with AOSP testkey..."
+          # else
+          #   echo "::warning::Failed to fetch AOSP testkey; generating ephemeral RSA-2048 key for OTA footer signing."
+          #   openssl req -x509 -newkey rsa:2048 -nodes \
+          #     -keyout "$KEY_DIR/testkey.pk8" -out "$KEY_DIR/testkey.x509.pem" \
+          #     -days 3650 -subj "/CN=Artecxyz" 2>/dev/null
+          # fi
+          # python3 "$GITHUB_WORKSPACE/scripts/sign_ota_zip.py" \
+          #   "../$ZIP_NAME" "../${ZIP_NAME}.signed" \
+          #   "$KEY_DIR/testkey.x509.pem" "$KEY_DIR/testkey.pk8"
+          # mv -f "../${ZIP_NAME}.signed" "../$ZIP_NAME"
+          # rm -rf "$KEY_DIR"
           
       - name: 📤 Upload zip artifact
         if: github.event.inputs.github_release != 'true'
