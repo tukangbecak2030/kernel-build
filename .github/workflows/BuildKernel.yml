@@ -11,6 +11,11 @@ on:
         options:
           - Testing
           - Quantum
+      kernel_branch:
+        description: "Kernel source branch (e.g. main, halcyon)"
+        required: true
+        default: "main"
+        type: string
       build_variant:
         description: "Select build variant"
         required: true
@@ -82,11 +87,11 @@ jobs:
       - name: ⬇️ Clone kernel source
         run: |
           if [ "${{ github.event.inputs.source_variant }}" = "Testing" ]; then
-            git clone --depth=1 "$KERNEL_REPO_TEST" kernel_workspace
+            git clone --depth=1 -b "$BRANCH" "$KERNEL_REPO_TEST" kernel_workspace
             KERNEL_DEFCONFIG="gki_defconfig"
             echo "KERNEL_DEFCONFIG=$KERNEL_DEFCONFIG" >> $GITHUB_ENV
           elif [ "${{ github.event.inputs.source_variant }}" = "Quantum" ]; then
-            git clone --depth=1 "$KERNEL_REPO_QUANTUM" kernel_workspace
+            git clone --depth=1 -b "$BRANCH" "$KERNEL_REPO_QUANTUM" kernel_workspace
             KERNEL_DEFCONFIG="gki_defconfig"
             echo "KERNEL_DEFCONFIG=$KERNEL_DEFCONFIG" >> $GITHUB_ENV
           fi
