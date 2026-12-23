@@ -74,6 +74,7 @@ jobs:
         with:
           path: ~/.apt-pkg-cache
           key: rodin618-apt-ubuntu2404-v1
+          save-always: true
 
       - name: Install build dependencies
         env:
@@ -132,18 +133,21 @@ jobs:
         with:
           path: prebuilts/clang/host/linux-x86/clang-r614150
           key: rodin618-clang-${{ env.CLANG_VER }}-${{ env.CLANG_PIN }}
+          save-always: true
 
       - name: Cache AOSP rust 1.98.1
         uses: actions/cache@v4
         with:
           path: prebuilts/rust-toolchain/linux-x86/1.98.1
           key: rodin618-rust-${{ env.RUST_VER }}-${{ env.RUST_PIN }}
+          save-always: true
 
       - name: Cache bindgen-cli 0.73.2
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin
           key: rodin618-bindgen-${{ env.BINDGEN_VER }}-ubuntu2404
+          save-always: true
 
       - name: Download toolchain prebuilts into prebuilts/ (if cache miss)
         run: |
