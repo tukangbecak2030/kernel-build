@@ -1,0 +1,509 @@
+name: Build Rodin 6.18 Kernel (Modular .ko / 12GB Safe / Dual-ROM)
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_repo:
+        description: "Kernel 6.18 repository URL"
+        required: true
+        default: "https://github.com/tukangbecak2030/kernel.git"
+        type: string
+      kernel_branch:
+        description: "Kernel 6.18 branch"
+        required: true
+        default: "modular-6.18"
+        type: string
+      devmod_repo:
+        description: "MTK_kernel_device_modules repository URL"
+        required: true
+        default: "https://github.com/Artecxyz/MTK_kernel_device_modules-6.18.git"
+        type: string
+      devmod_branch:
+        description: "MTK_kernel_device_modules branch"
+        required: true
+        default: "modular-6.18"
+        type: string
+      kmod_repo:
+        description: "MTK_kernel_modules repository URL"
+        required: true
+        default: "https://github.com/Artecxyz/MTK_kernel_modules.git"
+        type: string
+      kmod_branch:
+        description: "MTK_kernel_modules branch"
+        required: true
+        default: "modular-6.18"
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  TZ: "Asia/Jakarta"
+  KBUILD_BUILD_USER: "Artecxyz"
+  KBUILD_BUILD_HOST: "users"
+  CLANG_VER: "clang-r614150"
+  CLANG_BRANCH: "mirror-goog-main-llvm-toolchain-source"
+  CLANG_PIN: "a83b2dbffadbe45e7ec16e68498723a1e418fa19"
+  RUST_VER: "1.98.1"
+  RUST_BRANCH: "main-kernel"
+  RUST_PIN: "8c84d127f61700136e512aaf4a2732043936000c"
+  BINDGEN_VER: "0.73.2"
+
+jobs:
+  build-618-modular:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout kernel-build repo
+        uses: actions/checkout@v4
+
+      - name: Free disk space & add 16G swap (for pahole BTF)
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost || true
+          sudo fallocate -l 16G /mnt/swap_618 || sudo dd if=/dev/zero of=/mnt/swap_618 bs=1G count=16
+          sudo chmod 600 /mnt/swap_618
+          sudo mkswap /mnt/swap_618
+          sudo swapon /mnt/swap_618
+          free -h
+          df -h /
+
+      - name: Restore APT package cache
+        id: cache-apt
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.apt-pkg-cache
+          key: rodin618-apt-ubuntu2404-v1
+
+      - name: Install build dependencies
+        env:
+          APT_PACKAGES: "build-essential flex bison bc libelf-dev libdw-dev libssl-dev zlib1g-dev pkg-config dwarves cpio lz4 zip unzip"
+        run: |
+          set -euo pipefail
+          chmod +x scripts/cache_apt_pkgs.sh
+          bash scripts/cache_apt_pkgs.sh
+
+      - name: Save APT package cache
+        if: always() && steps.cache-apt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.apt-pkg-cache
+          key: rodin618-apt-ubuntu2404-v1
+
+      - name: Clone 6.18 modular kernel and vendor module trees
+        env:
+          KERNEL_REPO: ${{ inputs.kernel_repo }}
+          KERNEL_BRANCH: ${{ inputs.kernel_branch }}
+          DEVMOD_REPO: ${{ inputs.devmod_repo }}
+          DEVMOD_BRANCH: ${{ inputs.devmod_branch }}
+          KMOD_REPO: ${{ inputs.kmod_repo }}
+          KMOD_BRANCH: ${{ inputs.kmod_branch }}
+        run: |
+          set -euo pipefail
+          KDIR="$GITHUB_WORKSPACE/kernel_common-6.18"
+          rm -rf "$KDIR"
+          git clone --depth=1 -b "$KERNEL_BRANCH" "$KERNEL_REPO" "$KDIR"
+          git clone --depth=1 -b "$DEVMOD_BRANCH" "$DEVMOD_REPO" "$KDIR/MTK_kernel_device_modules"
+          git clone --depth=1 -b "$KMOD_BRANCH" "$KMOD_REPO" "$KDIR/MTK_kernel_modules"
+          echo "Kernel HEAD: $(git -C "$KDIR" rev-parse --short=12 HEAD) ($KERNEL_BRANCH)"
+          echo "Devmod HEAD: $(git -C "$KDIR/MTK_kernel_device_modules" rev-parse --short=12 HEAD) ($DEVMOD_BRANCH)"
+          echo "Kmod   HEAD: $(git -C "$KDIR/MTK_kernel_modules" rev-parse --short=12 HEAD) ($KMOD_BRANCH)"
+          du -sh "$KDIR/MTK_kernel_device_modules" "$KDIR/MTK_kernel_modules"
+
+      - name: Symlink resolution gate
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/kernel_common-6.18"
+          python3 - <<'PY'
+          import os, subprocess, sys
+          out = subprocess.check_output(['git', 'ls-files', '-s'], text=True)
+          bad = []
+          total = 0
+          for line in out.splitlines():
+              meta, path = line.split('\t', 1)
+              if meta.split()[0] != '120000':
+                  continue
+              total += 1
+              if not os.path.exists(path):
+                  bad.append(f'{path} -> {os.readlink(path)}')
+          if bad:
+              print(f'::error::dangling symlinks: {len(bad)}')
+              for b in bad:
+                  print('  ' + b)
+              sys.exit(1)
+          print(f'all {total} committed symlinks resolve OK')
+          PY
+
+      - name: Restore AOSP clang-r614150 cache
+        id: cache-clang
+        uses: actions/cache/restore@v4
+        with:
+          path: prebuilts/clang/host/linux-x86/clang-r614150
+          key: rodin618-clang-${{ env.CLANG_VER }}-${{ env.CLANG_PIN }}
+
+      - name: Restore AOSP rust 1.98.1 cache
+        id: cache-rust
+        uses: actions/cache/restore@v4
+        with:
+          path: prebuilts/rust-toolchain/linux-x86/1.98.1
+          key: rodin618-rust-${{ env.RUST_VER }}-${{ env.RUST_PIN }}
+
+      - name: Restore bindgen-cli 0.73.2 cache
+        id: cache-bindgen
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cargo/bin
+          key: rodin618-bindgen-${{ env.BINDGEN_VER }}-ubuntu2404
+
+      - name: Download toolchain prebuilts into prebuilts/ (if cache miss)
+        run: |
+          set -euo pipefail
+          PRE="$GITHUB_WORKSPACE/prebuilts"
+          CLANG_DIR="$PRE/clang/host/linux-x86/$CLANG_VER"
+          RUST_DIR="$PRE/rust-toolchain/linux-x86/$RUST_VER"
+          mkdir -p "$PRE/clang/host/linux-x86" "$PRE/rust-toolchain/linux-x86"
+
+          fetch_sparse() {
+            local url="$1" branch="$2" pin="$3" subdir="$4" dest="$5" check_bin="$6"
+            if [ -x "$dest/$check_bin" ]; then
+              echo "Cache hit: $dest/$check_bin"
+              return 0
+            fi
+            local work="$RUNNER_TEMP/sparse-$(basename "$dest")"
+            rm -rf "$work" "$dest"
+            mkdir -p "$work"
+            echo "Fetching pinned $subdir at $pin from $url..."
+            git -C "$work" init -q
+            git -C "$work" remote add origin "$url"
+            git -C "$work" config core.sparseCheckout true
+            git -C "$work" sparse-checkout set "$subdir"
+            git -C "$work" fetch -q --depth=1 --filter=blob:none origin "$pin"
+            git -C "$work" checkout -q FETCH_HEAD
+            mkdir -p "$dest"
+            cp -a "$work/$subdir/." "$dest/"
+            rm -rf "$work"
+            test -x "$dest/$check_bin"
+          }
+
+          fetch_sparse \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86" \
+            "$CLANG_BRANCH" "$CLANG_PIN" "$CLANG_VER" "$CLANG_DIR" "bin/clang"
+
+          fetch_sparse \
+            "https://android.googlesource.com/platform/prebuilts/rust-toolchain/linux-x86" \
+            "$RUST_BRANCH" "$RUST_PIN" "$RUST_VER" "$RUST_DIR" "bin/cargo"
+
+          "$CLANG_DIR/bin/clang" --version
+          "$RUST_DIR/bin/rustc" --version
+
+      - name: Save clang cache (if miss)
+        if: always() && steps.cache-clang.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: prebuilts/clang/host/linux-x86/clang-r614150
+          key: rodin618-clang-${{ env.CLANG_VER }}-${{ env.CLANG_PIN }}
+
+      - name: Save rust cache (if miss)
+        if: always() && steps.cache-rust.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: prebuilts/rust-toolchain/linux-x86/1.98.1
+          key: rodin618-rust-${{ env.RUST_VER }}-${{ env.RUST_PIN }}
+
+      - name: Install bindgen-cli 0.73.2 (if cache miss)
+        run: |
+          set -euo pipefail
+          PRE="$GITHUB_WORKSPACE/prebuilts"
+          CLANG_DIR="$PRE/clang/host/linux-x86/$CLANG_VER"
+          RUST_DIR="$PRE/rust-toolchain/linux-x86/$RUST_VER"
+          export PATH="$RUST_DIR/bin:$PATH"
+          export LIBCLANG_PATH="$CLANG_DIR/lib"
+          if [ ! -x "$HOME/.cargo/bin/bindgen" ]; then
+            cargo install bindgen-cli --version "$BINDGEN_VER" --locked
+          fi
+          ln -sf "$HOME/.cargo/bin/bindgen" "$RUST_DIR/bin/bindgen"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/bindgen" --version
+
+      - name: Save bindgen cache (if miss)
+        if: always() && steps.cache-bindgen.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cargo/bin
+          key: rodin618-bindgen-${{ env.BINDGEN_VER }}-ubuntu2404
+
+      - name: Toolchain & Rust availability gate
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/kernel_common-6.18"
+          ./tools/pahole/pahole --version
+          make rustavailable
+
+      - name: Configure & verify Modular Dual-ROM 12GB-safe gki_defconfig
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/kernel_common-6.18"
+          make gki_defconfig
+          cp .config resolved.config
+
+          if grep -q '^CONFIG_KSU=' .config; then
+            echo "::error::CONFIG_KSU must NOT be enabled"
+            exit 1
+          fi
+          if grep -q '^CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y' .config; then
+            echo "::error::CONFIG_DEVICE_MODULES_ALLOW_BUILTIN must be disabled for modular build"
+            exit 1
+          fi
+          grep -q '^CONFIG_RUST=y' .config || { echo "::error::CONFIG_RUST dropped"; exit 1; }
+          grep -q '^CONFIG_ASHMEM=y' .config || { echo "::error::CONFIG_ASHMEM dropped"; exit 1; }
+          grep -q '^CONFIG_LTO_NONE=y' .config || { echo "::error::Expected CONFIG_LTO_NONE=y"; exit 1; }
+          grep -q '^CONFIG_BBG=y' .config || { echo "::error::CONFIG_BBG (Baseband-Guard) dropped"; exit 1; }
+          grep -q 'ioremap_guard' .config || { echo "::error::ioremap_guard missing from CONFIG_CMDLINE"; exit 1; }
+          grep -q 'kasan=off' .config || { echo "::error::kasan=off missing from CONFIG_CMDLINE"; exit 1; }
+          grep -q 'baseband_guard' .config || { echo "::error::baseband_guard missing from CONFIG_LSM"; exit 1; }
+
+          # Modular vendor drivers gate
+          for sym in \
+            CONFIG_LEDS_TRIGGER_BACKLIGHT_DRM=m \
+            CONFIG_MITEE_SUPPORT=m \
+            CONFIG_DEVICE_MODULES_ARM_FFA_TRANSPORT=m \
+            CONFIG_DEVICE_MODULES_TMEM_FFA=m \
+            CONFIG_MTK_DRM_V2_FULL=m \
+            CONFIG_MALI_MIDGARD=m \
+            CONFIG_MTK_COMBO_WIFI=m \
+            CONFIG_MTK_MET=m; do
+            grep -q "^${sym}$" .config || { echo "::error::Expected ${sym} in resolved .config"; exit 1; }
+          done
+
+          # 12GB bring-up safety gate
+          for sym in \
+            CONFIG_PANIC_ON_OOPS \
+            CONFIG_GCMA \
+            CONFIG_UFS_MEDIATEK_MCQ \
+            CONFIG_SCSI_FASTDISCARD \
+            CONFIG_MTD_OOPS \
+            CONFIG_XIAOMI_BOOTMONITOR \
+            CONFIG_MTK_PGBOOST \
+            CONFIG_DEBUG_INFO_BTF_MODULES; do
+            if grep -q "^${sym}=[ym]" .config; then
+              echo "::error::${sym} should be disabled in 12GB safe bring-up profile"
+              exit 1
+            fi
+          done
+
+          MOD_CNT=$(grep -c '=m$' .config)
+          echo "Modular config verification gate PASSED (${MOD_CNT} =m entries)"
+
+      - name: Build 6.18 modular kernel (Image + Image.lz4 + modules)
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/kernel_common-6.18"
+          JOBS="$(nproc)"
+          echo "Building rodin 6.18 modular kernel + modules with ${JOBS} jobs..."
+          make -j"$JOBS" CFLAGS_AUTOFDO_CLANG= RUSTFLAGS_AUTOFDO_CLANG= Image Image.lz4 modules
+          MAGIC=$(od -An -tx1 -N4 arch/arm64/boot/Image.lz4 | tr -d ' \n')
+          if [ "$MAGIC" != "02214c18" ]; then
+            echo "::warning::Image.lz4 magic $MAGIC is not lz4 legacy - recompressing with lz4 -l"
+            lz4 -f -l -9 arch/arm64/boot/Image arch/arm64/boot/Image.lz4
+            MAGIC=$(od -An -tx1 -N4 arch/arm64/boot/Image.lz4 | tr -d ' \n')
+            [ "$MAGIC" = "02214c18" ] || { echo "::error::Image.lz4 magic still $MAGIC"; exit 1; }
+          fi
+          KREL=$(cat include/config/kernel.release)
+          echo "KERNEL_RELEASE=${KREL}" >> "$GITHUB_ENV"
+
+      - name: Stage & strip loadable modules (.ko) + build inventory report
+        run: |
+          set -euo pipefail
+          KDIR="$GITHUB_WORKSPACE/kernel_common-6.18"
+          MOD_STAGE="$GITHUB_WORKSPACE/mod_stage"
+          rm -rf "$MOD_STAGE"
+          mkdir -p "$MOD_STAGE"
+          cd "$KDIR"
+
+          make INSTALL_MOD_PATH="$MOD_STAGE" INSTALL_MOD_STRIP=1 modules_install
+
+          # Package stripped modules tree cleanly
+          tar -C "$MOD_STAGE" -czf "$KDIR/rodin-6.18-modules.tar.gz" lib/modules
+
+          # Build module inventory & cross-check against rexprjkt 6.6 rodin lists
+          python3 - "$KDIR" "$MOD_STAGE" <<'PY'
+          import os, subprocess, sys, urllib.request
+
+          kdir, mod_stage = sys.argv[1:3]
+          kos = []
+          for dp, _, fns in os.walk(mod_stage):
+              for fn in fns:
+                  if fn.endswith(".ko"):
+                      full = os.path.join(dp, fn)
+                      kos.append((fn, os.path.getsize(full), os.path.relpath(full, mod_stage)))
+
+          kos.sort(key=lambda x: x[0])
+          total_sz = sum(x[1] for x in kos)
+          def mib(b): return b / (1024 * 1024)
+
+          built_norm = {fn[:-3].replace("-", "_"): fn for fn, _, _ in kos}
+
+          # Also read modules.builtin from staged dir
+          builtin_norm = set()
+          for dp, _, fns in os.walk(mod_stage):
+              if "modules.builtin" in fns:
+                  for line in open(os.path.join(dp, "modules.builtin")):
+                      b = os.path.basename(line.strip())
+                      if b.endswith(".ko"):
+                          builtin_norm.add(b[:-3].replace("-", "_"))
+
+          lines = []
+          lines.append("=== Rodin 6.18 Modular (.ko) Inventory ===")
+          lines.append(f"Total stripped .ko modules : {len(kos)}")
+          lines.append(f"Total stripped .ko size    : {total_sz} bytes ({mib(total_sz):.3f} MiB)")
+          lines.append(f"Built-in modules.builtin   : {len(builtin_norm)}")
+          lines.append("")
+          lines.append("=== Critical Module Check ===")
+          crit = [
+              "mitee", "ffa_v11", "tmem_ffa", "mediatek_drm", "mtk_mml",
+              "mali_kbase_mt6899_r49", "mali_mgm_mt6899_r49", "mali_prot_alloc_mt6899_r49",
+              "ufs_mediatek_mod", "pinctrl_mtk_v2", "timer_mediatek",
+              "ledtrig_backlight_drm", "wlan_drv_gen4m_6899", "conninfra", "bt_drv_6899",
+              "ccci_md_all", "mtk_vcodec_dec_v2", "mtk_vcodec_enc_v2", "met",
+              "metis", "goodix_brl_rodin", "focaltech_rodin", "xiaomi_touch_rodin",
+              "mtk_charger", "mt6899_afe_pcm", "xiaomi_spi_tee", "hwid",
+          ]
+          for c in crit:
+              status = "BUILT (.ko)" if c in built_norm else ("BUILTIN (=y)" if c in builtin_norm else "MISSING!")
+              lines.append(f"  {c:28s}: {status}")
+
+          lines.append("")
+          lines.append("=== Top 25 Largest Stripped .ko Modules ===")
+          for fn, sz, rel in sorted(kos, key=lambda x: x[1], reverse=True)[:25]:
+              lines.append(f"  {mib(sz):7.3f} MiB  {fn}")
+
+          # Best-effort coverage check vs rexprjkt rodin modules.load.*
+          base_url = "https://raw.githubusercontent.com/rexprjkt/android_device_xiaomi_rodin-kernel/17.0/"
+          lines.append("")
+          lines.append("=== Coverage vs rexprjkt rodin modules.load.* ===")
+          for ml in ["modules.load.vendor_ramdisk", "modules.load.vendor", "modules.load.system"]:
+              try:
+                  raw = urllib.request.urlopen(base_url + ml, timeout=10).read().decode()
+                  want = [os.path.basename(l.strip())[:-3].replace("-", "_")
+                          for l in raw.splitlines() if l.strip().endswith(".ko")]
+                  in_ko = [w for w in want if w in built_norm]
+                  in_bi = [w for w in want if w not in built_norm and w in builtin_norm]
+                  miss = [w for w in want if w not in built_norm and w not in builtin_norm]
+                  lines.append(f"  {ml:30s}: total={len(want):3d} | .ko={len(in_ko):3d} | builtin={len(in_bi):3d} | missing={len(miss):3d}")
+                  if miss:
+                      lines.append("    missing: " + ", ".join(miss[:40]) + (" ..." if len(miss) > 40 else ""))
+              except Exception as e:
+                  lines.append(f"  {ml:30s}: (fetch skipped: {e})")
+
+          lines.append("")
+          lines.append("=== Full Built .ko List ===")
+          for fn, sz, rel in kos:
+              lines.append(f"  {sz:10d}  {fn:45s}  {rel}")
+
+          inv_path = os.path.join(kdir, "modules-inventory.txt")
+          open(inv_path, "w").write("\n".join(lines) + "\n")
+          print("\n".join(lines[:90]))
+
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a") as sf:
+                  sf.write("## Rodin 6.18 Modular (.ko) Inventory\n\n```text\n")
+                  sf.write("\n".join(lines[:85]) + "\n```\n\n")
+          PY
+
+      - name: Measure vmlinux & Image.lz4 footprint vs 12GB hardware limits
+        run: |
+          set -euo pipefail
+          KDIR="$GITHUB_WORKSPACE/kernel_common-6.18"
+          LLVM_BIN="$GITHUB_WORKSPACE/prebuilts/clang/host/linux-x86/$CLANG_VER/bin"
+          REPORT="$KDIR/vmlinux-size-report.txt"
+          python3 - "$KDIR" "$LLVM_BIN" "$REPORT" <<'PY'
+          import os, subprocess, sys
+
+          kdir, llvm_bin, report_path = sys.argv[1:4]
+          vmlinux = os.path.join(kdir, "vmlinux")
+          img = os.path.join(kdir, "arch/arm64/boot/Image")
+          img_lz4 = os.path.join(kdir, "arch/arm64/boot/Image.lz4")
+
+          nm_out = subprocess.check_output([os.path.join(llvm_bin, "llvm-nm"), "-n", vmlinux], text=True)
+          syms = {}
+          want = {"_text", "_stext", "_etext", "__start_rodata", "__end_rodata", "_sdata", "_edata", "__bss_start", "__bss_stop", "_end"}
+          for line in nm_out.splitlines():
+              parts = line.split()
+              if len(parts) >= 3 and parts[2] in want:
+                  syms[parts[2]] = int(parts[0], 16)
+
+          size_out = subprocess.check_output([os.path.join(llvm_bin, "llvm-size"), vmlinux], text=True)
+          readelf_out = subprocess.check_output([os.path.join(llvm_bin, "llvm-readelf"), "-S", "-W", vmlinux], text=True)
+
+          def mib(b): return b / (1024 * 1024)
+
+          img_sz = os.path.getsize(img)
+          lz4_sz = os.path.getsize(img_lz4)
+          vm_sz = os.path.getsize(vmlinux)
+          span = syms["_end"] - syms["_text"] if "_end" in syms and "_text" in syms else 0
+
+          DTB_CEIL = 0x47c80000 - 0x40000000       # 124.500 MiB
+          MRDUMP_CEIL = 0x48082000 - 0x40000000    # 128.508 MiB
+          BL31_CEIL = 0x48800000 - 0x40000000      # 136.000 MiB
+
+          lines = []
+          lines.append("=== Rodin 6.18 Modular Footprint vs 12GB Hardware Limits ===")
+          lines.append(f"Image.lz4 size       : {lz4_sz:12d} bytes ({mib(lz4_sz):7.3f} MiB)  [boot partition = 64.000 MiB]")
+          lines.append(f"Image (uncompressed) : {img_sz:12d} bytes ({mib(img_sz):7.3f} MiB)")
+          lines.append(f"vmlinux ELF file     : {vm_sz:12d} bytes ({mib(vm_sz):7.3f} MiB)")
+          lines.append(f"vmlinux (_end-_text) : {span:12d} bytes ({mib(span):7.3f} MiB)")
+          lines.append("")
+          lines.append("=== Key Symbols ===")
+          for k in ["_text", "_stext", "_etext", "__start_rodata", "__end_rodata", "_sdata", "_edata", "__bss_start", "__bss_stop", "_end"]:
+              if k in syms:
+                  rel = syms[k] - syms["_text"]
+                  lines.append(f"  {k:16s} = 0x{syms[k]:016x}  (+{mib(rel):7.3f} MiB)")
+          lines.append("")
+          lines.append("=== 12GB Ceiling Margin (from 0x40000000, kaslr-seed=0) ===")
+          lines.append(f"  vs DTB (0x47c80000, 124.500 MiB)           : {mib(DTB_CEIL - span):+8.3f} MiB  ({'SAFE' if span < DTB_CEIL else 'COLLISION!'})")
+          lines.append(f"  vs mrdump_cblock (0x48082000, 128.508 MiB) : {mib(MRDUMP_CEIL - span):+8.3f} MiB  ({'SAFE' if span < MRDUMP_CEIL else 'COLLISION!'})")
+          lines.append(f"  vs BL31 EL3 (0x48800000, 136.000 MiB)      : {mib(BL31_CEIL - span):+8.3f} MiB  ({'SAFE' if span < BL31_CEIL else 'COLLISION!'})")
+          lines.append("")
+          lines.append("=== llvm-size vmlinux ===")
+          lines.append(size_out.strip())
+          lines.append("")
+          lines.append("=== Top 25 Largest Sections in vmlinux ===")
+          secs = []
+          for l in readelf_out.splitlines():
+              l = l.strip()
+              if l.startswith("[") and "]" in l:
+                  rest = l.split("]", 1)[1].split()
+                  if len(rest) >= 5:
+                      try:
+                          sz = int(rest[4], 16)
+                          secs.append((sz, rest[0], rest[1], rest[5] if len(rest) > 5 else ""))
+                      except ValueError:
+                          pass
+          for sz, name, typ, flg in sorted(secs, reverse=True)[:25]:
+              lines.append(f"  {mib(sz):8.3f} MiB  {name:32s} {typ:12s} {flg}")
+
+          report = "\n".join(lines) + "\n"
+          open(report_path, "w").write(report)
+          print(report)
+
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a") as sf:
+                  sf.write("## Rodin 6.18 Modular Build & 12GB Footprint Report\n\n")
+                  sf.write("```text\n" + report + "```\n")
+          PY
+
+      - name: Upload modular kernel + .ko artifacts & reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: rodin-6.18-modular-${{ env.KERNEL_RELEASE }}
+          path: |
+            kernel_common-6.18/arch/arm64/boot/Image.lz4
+            kernel_common-6.18/rodin-6.18-modules.tar.gz
+            kernel_common-6.18/vmlinux-size-report.txt
+            kernel_common-6.18/modules-inventory.txt
+            kernel_common-6.18/resolved.config
+            kernel_common-6.18/include/config/kernel.release
+          if-no-files-found: error
