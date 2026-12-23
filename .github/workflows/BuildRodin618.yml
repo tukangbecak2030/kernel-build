@@ -43,10 +43,10 @@ env:
   KBUILD_BUILD_HOST: "users"
   CLANG_VER: "clang-r614150"
   CLANG_BRANCH: "mirror-goog-main-llvm-toolchain-source"
-  CLANG_PIN: "a83b2dbffadb"
+  CLANG_PIN: "a83b2dbffadbe45e7ec16e68498723a1e418fa19"
   RUST_VER: "1.98.1"
   RUST_BRANCH: "main-kernel"
-  RUST_PIN: "8c84d127f617"
+  RUST_PIN: "8c84d127f61700136e512aaf4a2732043936000c"
   BINDGEN_VER: "0.73.2"
 
 jobs:
@@ -161,14 +161,14 @@ jobs:
             fi
             local work="$RUNNER_TEMP/sparse-$(basename "$dest")"
             rm -rf "$work" "$dest"
-            git clone -q --depth=1 --filter=blob:none --sparse -b "$branch" "$url" "$work"
+            mkdir -p "$work"
+            echo "Fetching pinned $subdir at $pin from $url..."
+            git -C "$work" init -q
+            git -C "$work" remote add origin "$url"
+            git -C "$work" config core.sparseCheckout true
             git -C "$work" sparse-checkout set "$subdir"
-            if [ ! -x "$work/$subdir/$check_bin" ]; then
-              echo "Branch tip missing $subdir/$check_bin, fetching pinned commit $pin..."
-              git -C "$work" fetch -q --depth=1 --filter=blob:none origin "$pin"
-              git -C "$work" checkout -q FETCH_HEAD
-              git -C "$work" sparse-checkout set "$subdir"
-            fi
+            git -C "$work" fetch -q --depth=1 --filter=blob:none origin "$pin"
+            git -C "$work" checkout -q FETCH_HEAD
             mkdir -p "$dest"
             cp -a "$work/$subdir/." "$dest/"
             rm -rf "$work"
