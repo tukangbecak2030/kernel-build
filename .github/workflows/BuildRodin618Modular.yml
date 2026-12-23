@@ -300,6 +300,7 @@ jobs:
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/kernel_common-6.18"
           JOBS="$(nproc)"
+          sed -i "s/^#define MAX_UNRESOLVED_REPORTS.*/#define MAX_UNRESOLVED_REPORTS 500/" scripts/mod/modpost.c
           echo "Building rodin 6.18 modular kernel + modules with ${JOBS} jobs..."
           make -j"$JOBS" CFLAGS_AUTOFDO_CLANG= RUSTFLAGS_AUTOFDO_CLANG= Image Image.lz4 modules
           MAGIC=$(od -An -tx1 -N4 arch/arm64/boot/Image.lz4 | tr -d ' \n')
