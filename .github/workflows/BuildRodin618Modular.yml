@@ -568,6 +568,31 @@ jobs:
                   sf.write("```text\n" + report + "```\n")
           PY
 
+      - name: Build flashable AnyKernel3 zip (Option 2A — 12GB/16GB Safe, Dual-ROM)
+        run: |
+          set -euo pipefail
+          KDIR="$GITHUB_WORKSPACE/kernel_common-6.18"
+          MOD_STAGE="$GITHUB_WORKSPACE/mod_stage"
+          OUT_ZIP="$GITHUB_WORKSPACE/Rodin-6.18-AnyKernel3-${KERNEL_RELEASE}.zip"
+          python3 "$GITHUB_WORKSPACE/scripts/build_rodin_anykernel3.py" \
+            --mod-stage "$MOD_STAGE" \
+            --image-lz4 "$KDIR/arch/arm64/boot/Image.lz4" \
+            --kernel-release "$KDIR/include/config/kernel.release" \
+            --resolved-config "$KDIR/resolved.config" \
+            --cache-dir "$RUNNER_TEMP/ak3_cache" \
+            --out-zip "$OUT_ZIP"
+          ls -lh "$OUT_ZIP"
+          sha256sum "$OUT_ZIP" | tee "${OUT_ZIP}.sha256"
+
+      - name: Upload flashable AnyKernel3 zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rodin-6.18-AnyKernel3-${{ env.KERNEL_RELEASE }}
+          path: |
+            Rodin-6.18-AnyKernel3-${{ env.KERNEL_RELEASE }}.zip
+            Rodin-6.18-AnyKernel3-${{ env.KERNEL_RELEASE }}.zip.sha256
+          if-no-files-found: error
+
       - name: Upload modular kernel + .ko artifacts & reports
         uses: actions/upload-artifact@v4
         with:
