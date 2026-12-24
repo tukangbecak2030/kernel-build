@@ -286,14 +286,14 @@ def main():
                 os.chmod(dst, 0o755)
                 verify_elf_aarch64(dst, must_be_static=False)
 
-        # Copy 64-bit static aarch64 mkfs.erofs & fsck.erofs
-        for t in ("mkfs.erofs", "fsck.erofs"):
+        # Copy 64-bit static aarch64 mkfs.erofs (Android NDK Bionic static; fsck.erofs omitted due to hang on Android)
+        for t in ("mkfs.erofs",):
             src = os.path.join(erofs_dir, t)
             dst = os.path.join(stage, "tools", t)
             shutil.copy2(src, dst)
             os.chmod(dst, 0o755)
             verify_elf_aarch64(dst, must_be_static=True)
-        print("      All 9 arm64 tools verified (ELF64 AArch64, core tools statically linked)")
+        print("      All 8 arm64 tools verified (ELF64 AArch64, core tools statically linked)")
 
         print("[3/4] Staging deduplicated 6.18 .ko pool, metadata, and anykernel.sh...")
         rodin_dir = os.path.join(stage, "rodin618")

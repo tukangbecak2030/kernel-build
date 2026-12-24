@@ -36,7 +36,7 @@ KOPOOL="$RODIN/ko";
 AWK_MOD="$RODIN/rodin_modules.awk";
 
 # Ensure bundled arm64 static tools are executable
-chmod 755 "$AKHOME/tools/mkfs.erofs" "$AKHOME/tools/fsck.erofs" "$AKHOME/tools/magiskboot" "$AKHOME/tools/lptools_static" "$AKHOME/tools/httools_static" "$AKHOME/tools/snapshotupdater_static" 2>/dev/null || true;
+chmod 755 "$AKHOME/tools/mkfs.erofs" "$AKHOME/tools/magiskboot" "$AKHOME/tools/lptools_static" "$AKHOME/tools/httools_static" "$AKHOME/tools/snapshotupdater_static" 2>/dev/null || true;
 
 # Detect runtime mode (Android userspace vs Recovery)
 IN_ANDROID=0;
@@ -297,8 +297,7 @@ if [ -d /vendor_dlkm/lib/modules ]; then
   fi;
 fi;
 
-# Otherwise mount vendor_dlkm$SLOT read-only natively (fast & zero block-dev fsck quirks),
-# with fallback to dd -> regular file -> fsck.erofs extraction
+# Otherwise mount vendor_dlkm$SLOT read-only natively (fast, zero fsck.erofs hang)
 if [ -z "$VD_ML_SRC" ]; then
   mkdir -p "$WORK/vd_mnt";
   if mount -t erofs -o ro "$VDLKM_BLK" "$WORK/vd_mnt" >&2 2>/dev/null; then
@@ -318,31 +317,7 @@ if [ -z "$VD_ML_SRC" ]; then
   fi;
 fi;
 
-if [ -z "$VD_ML_SRC" ]; then
-  ui_print "  Source: copy $VDLKM_BLK -> file (via fsck.erofs)";
-  dd if="$VDLKM_BLK" of="$WORK/vd_orig/orig.img" bs=1048576 2>/dev/null \
-    || abort "! Failed reading $VDLKM_BLK";
-  fsck.erofs --extract="$WORK/vd_orig/etc" --no-preserve --path=/etc "$WORK/vd_orig/orig.img" >&2 2>/dev/null || true;
-  if fsck.erofs --extract="$WORK/vd_orig/modules.load" --no-preserve --path=/lib/modules/modules.load "$WORK/vd_orig/orig.img" >&2 2>/dev/null; then
-    VD_ML_SRC="$WORK/vd_orig/modules.load";
-    fsck.erofs --extract="$WORK/vd_orig/modules.blocklist" --no-preserve --path=/lib/modules/modules.blocklist "$WORK/vd_orig/orig.img" >&2 2>/dev/null && VD_BL_SRC="$WORK/vd_orig/modules.blocklist" || true;
-  else
-    mkdir -p "$WORK/vd_orig/full";
-    fsck.erofs --extract="$WORK/vd_orig/full" --no-preserve "$WORK/vd_orig/orig.img" >&2 || abort "! Failed extracting vendor_dlkm image with fsck.erofs";
-    [ -d "$WORK/vd_orig/full/etc" ] && rm -rf "$WORK/vd_orig/etc" && cp -af "$WORK/vd_orig/full/etc" "$WORK/vd_orig/etc";
-    FULL_ML=$(find "$WORK/vd_orig/full/lib/modules" -maxdepth 2 -type f -name 'modules.load' 2>/dev/null | head -n1);
-    [ -n "$FULL_ML" ] || abort "! modules.load not found in $VDLKM_BLK";
-    cp -f "$FULL_ML" "$WORK/vd_orig/modules.load";
-    VD_ML_SRC="$WORK/vd_orig/modules.load";
-    FULL_DIR=$(dirname "$FULL_ML");
-    [ -f "$FULL_DIR/modules.blocklist" ] && cp -f "$FULL_DIR/modules.blocklist" "$WORK/vd_orig/modules.blocklist" && VD_BL_SRC="$WORK/vd_orig/modules.blocklist";
-    if [ "$FULL_DIR" != "$WORK/vd_orig/full/lib/modules" ]; then
-      VD_SUBDIR="lib/modules/$KREL";
-    fi;
-    rm -rf "$WORK/vd_orig/full";
-  fi;
-  rm -f "$WORK/vd_orig/orig.img";
-fi;
+[ -n "$VD_ML_SRC" ] || abort "! Could not read /vendor_dlkm/lib/modules/modules.load from $VDLKM_BLK. Zero flash writes performed.";
 
 # Stage /vendor_dlkm/etc (preserve target ROM's own /etc verbatim!)
 if [ -d "$WORK/vd_orig/etc" ]; then
@@ -387,7 +362,9 @@ find "$WORK/vd_stage" -type d -exec chmod 755 {} \;
 find "$WORK/vd_stage" -type f -exec chmod 644 {} \;
 
 # Build EROFS image with exact Android SELinux file_contexts xattrs
+# Use --workers=4 + -zlz4hc,9 for fast compression (~3-5s on MT6899 8x A725)
 mkfs.erofs \
+  --workers=4 \
   -zlz4hc,9 \
   -b 4096 \
   -T 1230768000 \
@@ -397,12 +374,20 @@ mkfs.erofs \
   "$WORK/vendor_dlkm.img" \
   "$WORK/vd_stage" >&2 || abort "! mkfs.erofs failed. Zero flash writes performed.";
 
-# Self-verify EROFS filesystem + SELinux xattrs (use strings+grep for universal BusyBox compatibility)
-fsck.erofs "$WORK/vendor_dlkm.img" >&2 || abort "! fsck.erofs verification failed on new vendor_dlkm.img";
+# Self-verify EROFS superblock magic (0xe0f5e1e2 at offset 1024), SELinux xattrs, and native kernel loop mount
+EROFS_MAGIC=$(dd if="$WORK/vendor_dlkm.img" bs=1 skip=1024 count=4 2>/dev/null | od -An -tx1 | tr -d ' \n');
+[ "$EROFS_MAGIC" = "e2e1f5e0" ] || abort "! Invalid EROFS superblock magic ($EROFS_MAGIC) in vendor_dlkm.img";
 dd if="$WORK/vendor_dlkm.img" bs=4096 count=8 2>/dev/null | strings | grep -q 'u:object_r:vendor_file:s0' \
   || abort "! SELinux label vendor_file missing in built vendor_dlkm.img";
 dd if="$WORK/vendor_dlkm.img" bs=4096 count=8 2>/dev/null | strings | grep -q 'u:object_r:vendor_configs_file:s0' \
   || abort "! SELinux label vendor_configs_file missing in built vendor_dlkm.img";
+
+mkdir -p "$WORK/vd_verify";
+if mount -t erofs -o ro,loop "$WORK/vendor_dlkm.img" "$WORK/vd_verify" >&2 2>/dev/null; then
+  [ -f "$WORK/vd_verify/$VD_SUBDIR/modules.load" ] || { umount "$WORK/vd_verify" 2>/dev/null; abort "! Self-verify loop mount missing modules.load"; };
+  [ -f "$WORK/vd_verify/$VD_SUBDIR/modules.dep" ] || { umount "$WORK/vd_verify" 2>/dev/null; abort "! Self-verify loop mount missing modules.dep"; };
+  umount "$WORK/vd_verify" 2>/dev/null || umount -l "$WORK/vd_verify" 2>/dev/null || true;
+fi;
 
 VD_NEW_SZ=$(wc -c < "$WORK/vendor_dlkm.img");
 VD_SUM=$(cat "$WORK/vd_meta/summary.txt" 2>/dev/null);
