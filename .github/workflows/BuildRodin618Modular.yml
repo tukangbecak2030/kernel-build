@@ -300,7 +300,6 @@ jobs:
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/kernel_common-6.18"
           JOBS="$(nproc)"
-          sed -i "s/^#define MAX_UNRESOLVED_REPORTS.*/#define MAX_UNRESOLVED_REPORTS 500/" scripts/mod/modpost.c
           echo "Building rodin 6.18 modular kernel + modules with ${JOBS} jobs..."
           make -j"$JOBS" CFLAGS_AUTOFDO_CLANG= RUSTFLAGS_AUTOFDO_CLANG= Image Image.lz4 modules
           MAGIC=$(od -An -tx1 -N4 arch/arm64/boot/Image.lz4 | tr -d ' \n')
@@ -324,16 +323,26 @@ jobs:
 
           make INSTALL_MOD_PATH="$MOD_STAGE" INSTALL_MOD_STRIP=1 modules_install
 
+          # Verify depmod dependency graph (zero circular deps)
+          DEPMOD_LOG="$KDIR/depmod-check.txt"
+          KREL=$(cat include/config/kernel.release)
+          depmod -a -b "$MOD_STAGE" -F "$KDIR/System.map" "$KREL" 2>&1 | tee "$DEPMOD_LOG"
+          if grep -qiE 'loop|cycle|circular' "$DEPMOD_LOG"; then
+            echo "::error::Circular module dependency detected by depmod!"
+            exit 1
+          fi
+
           # Package stripped modules tree cleanly
           tar -C "$MOD_STAGE" -czf "$KDIR/rodin-6.18-modules.tar.gz" lib/modules
 
-          # Build module inventory & cross-check against rexprjkt 6.6 rodin lists
-          python3 - "$KDIR" "$MOD_STAGE" <<'PY'
-          import os, subprocess, sys, urllib.request
+          # Build module inventory & cross-check against rexprjkt rodin lists + depmod closure
+          python3 - "$KDIR" "$MOD_STAGE" "$KREL" <<'PY'
+          import os, re, subprocess, sys, urllib.request
 
-          kdir, mod_stage = sys.argv[1:3]
+          kdir, mod_stage, krel = sys.argv[1:4]
+          mod_root = os.path.join(mod_stage, "lib/modules", krel)
           kos = []
-          for dp, _, fns in os.walk(mod_stage):
+          for dp, _, fns in os.walk(mod_root):
               for fn in fns:
                   if fn.endswith(".ko"):
                       full = os.path.join(dp, fn)
@@ -343,22 +352,60 @@ jobs:
           total_sz = sum(x[1] for x in kos)
           def mib(b): return b / (1024 * 1024)
 
-          built_norm = {fn[:-3].replace("-", "_"): fn for fn, _, _ in kos}
+          built_norm = {fn[:-3].replace("-", "_"): (fn, sz, rel) for fn, sz, rel in kos}
 
-          # Also read modules.builtin from staged dir
+          # Read modules.builtin
           builtin_norm = set()
-          for dp, _, fns in os.walk(mod_stage):
-              if "modules.builtin" in fns:
-                  for line in open(os.path.join(dp, "modules.builtin")):
-                      b = os.path.basename(line.strip())
-                      if b.endswith(".ko"):
-                          builtin_norm.add(b[:-3].replace("-", "_"))
+          bi_path = os.path.join(mod_root, "modules.builtin")
+          if os.path.exists(bi_path):
+              for line in open(bi_path):
+                  b = os.path.basename(line.strip())
+                  if b.endswith(".ko"):
+                      builtin_norm.add(b[:-3].replace("-", "_"))
+
+          # Read CONFIG_RODIN_BLOB_DROP_LIST from resolved.config
+          drop_norm = set()
+          rcfg = os.path.join(kdir, "resolved.config")
+          if os.path.exists(rcfg):
+              m = re.search(r'^CONFIG_RODIN_BLOB_DROP_LIST="([^"]*)"', open(rcfg).read(), re.M)
+              if m:
+                  for tok in re.split(r'[\s,]+', m.group(1).strip()):
+                      if tok:
+                          drop_norm.add(tok.replace("-", "_"))
+
+          # Parse modules.dep (normalized name -> list of normalized deps)
+          deps_map = {}
+          dep_path = os.path.join(mod_root, "modules.dep")
+          if os.path.exists(dep_path):
+              for line in open(dep_path):
+                  if ":" not in line:
+                      continue
+                  lhs, rhs = line.split(":", 1)
+                  lname = os.path.basename(lhs.strip())[:-3].replace("-", "_")
+                  rnames = [os.path.basename(x)[:-3].replace("-", "_")
+                            for x in rhs.split() if x.endswith(".ko")]
+                  deps_map[lname] = rnames
+
+          def closure(seeds):
+              vis = set()
+              stack = [s for s in seeds if s in built_norm]
+              while stack:
+                  cur = stack.pop()
+                  if cur in vis:
+                      continue
+                  vis.add(cur)
+                  for d in deps_map.get(cur, []):
+                      if d in built_norm and d not in vis:
+                          stack.append(d)
+              return vis
 
           lines = []
           lines.append("=== Rodin 6.18 Modular (.ko) Inventory ===")
+          lines.append(f"Kernel release             : {krel}")
           lines.append(f"Total stripped .ko modules : {len(kos)}")
           lines.append(f"Total stripped .ko size    : {total_sz} bytes ({mib(total_sz):.3f} MiB)")
           lines.append(f"Built-in modules.builtin   : {len(builtin_norm)}")
+          lines.append(f"depmod circular deps       : 0 (PASSED)")
           lines.append("")
           lines.append("=== Critical Module Check ===")
           crit = [
@@ -367,8 +414,8 @@ jobs:
               "ufs_mediatek_mod", "pinctrl_mtk_v2", "timer_mediatek",
               "ledtrig_backlight_drm", "wlan_drv_gen4m_6899", "conninfra", "bt_drv_6899",
               "ccci_md_all", "mtk_vcodec_dec_v2", "mtk_vcodec_enc_v2", "met",
-              "metis", "goodix_brl_rodin", "focaltech_rodin", "xiaomi_touch_rodin",
-              "mtk_charger", "mt6899_afe_pcm", "xiaomi_spi_tee", "hwid",
+              "metis", "goodix_core_rodin", "focaltech_touch_rodin", "xiaomi_touch_rodin",
+              "mtk_charger_framework", "snd_soc_mt6899_afe", "xiaomi_spi_tee", "hwid",
           ]
           for c in crit:
               status = "BUILT (.ko)" if c in built_norm else ("BUILTIN (=y)" if c in builtin_norm else "MISSING!")
@@ -379,23 +426,47 @@ jobs:
           for fn, sz, rel in sorted(kos, key=lambda x: x[1], reverse=True)[:25]:
               lines.append(f"  {mib(sz):7.3f} MiB  {fn}")
 
-          # Best-effort coverage check vs rexprjkt rodin modules.load.*
-          base_url = "https://raw.githubusercontent.com/rexprjkt/android_device_xiaomi_rodin-kernel/17.0/"
+          # Coverage & depmod closure check vs rexprjkt rodin modules.load.*
+          base_url = "https://raw.githubusercontent.com/rexprjkt/android_device_xiaomi_rodin-kernel/17.0/modules/"
           lines.append("")
-          lines.append("=== Coverage vs rexprjkt rodin modules.load.* ===")
-          for ml in ["modules.load.vendor_ramdisk", "modules.load.vendor", "modules.load.system"]:
+          lines.append("=== Coverage & Transitive Closure vs rexprjkt rodin modules.load.* ===")
+          sets = {}
+          for ml in ["modules.load.vendor_ramdisk", "modules.load.vendor", "modules.load.recovery", "modules.load.system"]:
               try:
-                  raw = urllib.request.urlopen(base_url + ml, timeout=10).read().decode()
-                  want = [os.path.basename(l.strip())[:-3].replace("-", "_")
-                          for l in raw.splitlines() if l.strip().endswith(".ko")]
+                  raw = urllib.request.urlopen(base_url + ml, timeout=15).read().decode()
+                  want = list(dict.fromkeys(
+                      os.path.basename(l.strip())[:-3].replace("-", "_")
+                      for l in raw.splitlines() if l.strip().endswith(".ko")
+                  ))
+                  sets[ml] = want
                   in_ko = [w for w in want if w in built_norm]
                   in_bi = [w for w in want if w not in built_norm and w in builtin_norm]
-                  miss = [w for w in want if w not in built_norm and w not in builtin_norm]
-                  lines.append(f"  {ml:30s}: total={len(want):3d} | .ko={len(in_ko):3d} | builtin={len(in_bi):3d} | missing={len(miss):3d}")
+                  in_drop = [w for w in want if w not in built_norm and w not in builtin_norm and w in drop_norm]
+                  miss = [w for w in want if w not in built_norm and w not in builtin_norm and w not in drop_norm]
+                  cl = closure(in_ko)
+                  cl_extra = sorted(cl - set(in_ko))
+                  cl_sz = sum(built_norm[x][1] for x in cl)
+                  lines.append(
+                      f"  {ml:28s}: total={len(want):3d} | .ko={len(in_ko):3d} | builtin={len(in_bi):3d} | drop={len(in_drop):2d} | miss={len(miss):2d} | closure={len(cl):3d} ({mib(cl_sz):6.2f} MiB)"
+                  )
+                  if cl_extra:
+                      lines.append("    extra closure deps : " + ", ".join(cl_extra[:30]) + (" ..." if len(cl_extra) > 30 else ""))
+                  if in_drop:
+                      lines.append("    dropped (expected) : " + ", ".join(in_drop))
                   if miss:
-                      lines.append("    missing: " + ", ".join(miss[:40]) + (" ..." if len(miss) > 40 else ""))
+                      lines.append("    MISSING (audit!)   : " + ", ".join(miss))
               except Exception as e:
-                  lines.append(f"  {ml:30s}: (fetch skipped: {e})")
+                  lines.append(f"  {ml:28s}: (fetch skipped: {e})")
+
+          if "modules.load.vendor_ramdisk" in sets and "modules.load.vendor" in sets:
+              vr_cl = closure(sets["modules.load.vendor_ramdisk"])
+              vd_cl = closure(sets["modules.load.vendor"]) - vr_cl
+              vr_sz = sum(built_norm[x][1] for x in vr_cl)
+              vd_sz = sum(built_norm[x][1] for x in vd_cl)
+              lines.append("")
+              lines.append("=== Partition Size Budget Estimate (Stripped Uncompressed .ko) ===")
+              lines.append(f"  vendor_boot (vendor_ramdisk closure) : {len(vr_cl):3d} .ko | {mib(vr_sz):6.2f} MiB raw (~{mib(vr_sz)*0.40:5.2f} MiB lz4) [partition = 64 MiB]")
+              lines.append(f"  vendor_dlkm (vendor minus ramdisk)   : {len(vd_cl):3d} .ko | {mib(vd_sz):6.2f} MiB raw")
 
           lines.append("")
           lines.append("=== Full Built .ko List ===")
@@ -404,13 +475,13 @@ jobs:
 
           inv_path = os.path.join(kdir, "modules-inventory.txt")
           open(inv_path, "w").write("\n".join(lines) + "\n")
-          print("\n".join(lines[:90]))
+          print("\n".join(lines[:115]))
 
           summary = os.environ.get("GITHUB_STEP_SUMMARY")
           if summary:
               with open(summary, "a") as sf:
                   sf.write("## Rodin 6.18 Modular (.ko) Inventory\n\n```text\n")
-                  sf.write("\n".join(lines[:85]) + "\n```\n\n")
+                  sf.write("\n".join(lines[:115]) + "\n```\n\n")
           PY
 
       - name: Measure vmlinux & Image.lz4 footprint vs 12GB hardware limits
@@ -505,6 +576,7 @@ jobs:
             kernel_common-6.18/rodin-6.18-modules.tar.gz
             kernel_common-6.18/vmlinux-size-report.txt
             kernel_common-6.18/modules-inventory.txt
+            kernel_common-6.18/depmod-check.txt
             kernel_common-6.18/resolved.config
             kernel_common-6.18/include/config/kernel.release
           if-no-files-found: error
