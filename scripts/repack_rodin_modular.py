@@ -310,13 +310,15 @@ class Kernel618Artifact:
     def filter_softdep(self, mod_set):
         out = []
         for l in self.softdep_lines:
+            l = l.replace("\u00a0", " ")
             s = l.strip()
             if not s or s.startswith("#"):
                 out.append(l)
                 continue
+            s = re.sub(r"\b(pre|post):(?=\S)", r"\1: ", s)
             parts = s.split()
-            if len(parts) >= 2 and norm_mod(parts[1]) in mod_set:
-                out.append(l)
+            if len(parts) >= 4 and norm_mod(parts[1]) in mod_set:
+                out.append(s)
         return "\n".join(out) + "\n"
 
 

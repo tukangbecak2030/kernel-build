@@ -222,19 +222,23 @@ BEGIN {
     close(in_al)
     close(out_al)
 
-    # 10. Filter modules.softdep
+    # 10. Filter & normalize modules.softdep (Android libmodprobe requires >= 4 fields)
     in_sd = meta_dir "/modules.softdep.all"
     out_sd = out_dir "/modules.softdep"
     printf "" > out_sd
     while ((getline line < in_sd) > 0) {
+        gsub(/\xc2\xa0/, " ", line)
         s = trim(line)
         if (s == "" || substr(s, 1, 1) == "#") {
             print line >> out_sd
             continue
         }
+        gsub(/pre:/, "pre: ", s)
+        gsub(/post:/, "post: ", s)
+        gsub(/[ \t]+/, " ", s)
         n = split(s, a, /[ \t]+/)
-        if (n >= 2 && (norm(a[2]) in full)) {
-            print line >> out_sd
+        if (n >= 4 && (norm(a[2]) in full)) {
+            print s >> out_sd
         }
     }
     close(in_sd)
