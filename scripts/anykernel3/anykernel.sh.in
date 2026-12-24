@@ -117,7 +117,9 @@ dd if="$BOOT_BLK" of="$WORK/boot/boot.img" bs=1048576 2>/dev/null || abort "! Fa
 BOOT_PART_SZ=$(wc -c < "$WORK/boot/boot.img");
 
 cd "$WORK/boot";
-magiskboot unpack -n -h boot.img >&2 || abort "! magiskboot unpack boot${SLOT} failed";
+magiskboot unpack -n -h boot.img >&2;
+RC=$?;
+case "$RC" in 0|2) ;; *) abort "! magiskboot unpack boot${SLOT} failed (rc=$RC)";; esac;
 cp -f "$RODIN/Image.lz4" kernel || abort "! Failed copying Image.lz4";
 rm -f kernel_dtb;
 PATCHVBMETAFLAG=false magiskboot repack boot.img "$WORK/boot-new.img" >&2 || abort "! magiskboot repack boot${SLOT} failed";
@@ -136,7 +138,9 @@ dd if="$VBOOT_BLK" of="$WORK/vboot/vendor_boot.img" bs=1048576 2>/dev/null || ab
 VBOOT_PART_SZ=$(wc -c < "$WORK/vboot/vendor_boot.img");
 
 cd "$WORK/vboot";
-magiskboot unpack -n -h vendor_boot.img >&2 || abort "! magiskboot unpack vendor_boot${SLOT} failed";
+magiskboot unpack -n -h vendor_boot.img >&2;
+RC=$?;
+case "$RC" in 0|3) ;; *) abort "! magiskboot unpack vendor_boot${SLOT} failed (rc=$RC)";; esac;
 
 FRAG_LIST="";
 if [ -d vendor_ramdisk ]; then
@@ -260,7 +264,9 @@ head -c 8 "$WORK/vendor_boot-new.img" | grep -q '^VNDRBOOT' || abort "! vendor_b
 
 # Paranoid self-check: unpack our newly built vendor_boot-new.img and verify DTB + recovery + bootconfig survived
 cd "$WORK/vboot_verify";
-magiskboot unpack -n -h "$WORK/vendor_boot-new.img" >&2 || abort "! Self-verify unpack of vendor_boot-new.img failed";
+magiskboot unpack -n -h "$WORK/vendor_boot-new.img" >&2;
+RC=$?;
+case "$RC" in 0|3) ;; *) abort "! Self-verify unpack of vendor_boot-new.img failed (rc=$RC)";; esac;
 [ -f dtb ] || abort "! Self-verify failed: dtb missing in vendor_boot-new.img";
 if [ "$HAD_RECOVERY_FRAG" = "1" ]; then
   [ -f vendor_ramdisk/recovery.cpio ] || abort "! Self-verify failed: recovery.cpio missing in vendor_boot-new.img";
@@ -369,11 +375,11 @@ mkfs.erofs \
   "$WORK/vendor_dlkm.img" \
   "$WORK/vd_stage" >&2 || abort "! mkfs.erofs failed. Zero flash writes performed.";
 
-# Self-verify EROFS filesystem + SELinux xattrs
+# Self-verify EROFS filesystem + SELinux xattrs (use strings+grep for universal BusyBox compatibility)
 fsck.erofs "$WORK/vendor_dlkm.img" >&2 || abort "! fsck.erofs verification failed on new vendor_dlkm.img";
-dd if="$WORK/vendor_dlkm.img" bs=4096 count=8 2>/dev/null | grep -aq 'u:object_r:vendor_file:s0' \
+dd if="$WORK/vendor_dlkm.img" bs=4096 count=8 2>/dev/null | strings | grep -q 'u:object_r:vendor_file:s0' \
   || abort "! SELinux label vendor_file missing in built vendor_dlkm.img";
-dd if="$WORK/vendor_dlkm.img" bs=4096 count=8 2>/dev/null | grep -aq 'u:object_r:vendor_configs_file:s0' \
+dd if="$WORK/vendor_dlkm.img" bs=4096 count=8 2>/dev/null | strings | grep -q 'u:object_r:vendor_configs_file:s0' \
   || abort "! SELinux label vendor_configs_file missing in built vendor_dlkm.img";
 
 VD_NEW_SZ=$(wc -c < "$WORK/vendor_dlkm.img");
