@@ -36,7 +36,7 @@ AK3_ARM64_REF = "arm64-tools"
 
 EROFS_ARM64_URL = (
     "https://github.com/sekaiacg/erofs-utils/releases/download/"
-    "v1.9.4-261112/erofs-tools-v1.9.4-gf36cadb5-261112-Linux_aarch64.zip"
+    "v1.9.4-261112/erofs-tools-v1.9.4-gf36cadb5-261112-Android_arm64-v8a.zip"
 )
 
 FALLBACK_LOAD_URLS = {
@@ -72,7 +72,7 @@ def verify_elf_aarch64(path: str, must_be_static: bool = True) -> None:
 def ensure_ak3_sources(cache_dir: str):
     ak3_base = os.path.join(cache_dir, "AnyKernel3")
     ak3_arm64 = os.path.join(cache_dir, "AK3_arm64")
-    erofs_dir = os.path.join(cache_dir, "erofs_arm64", "linux_aarch64")
+    erofs_dir = os.path.join(cache_dir, "erofs_arm64", "android_arm64")
 
     os.makedirs(cache_dir, exist_ok=True)
 
@@ -87,7 +87,7 @@ def ensure_ak3_sources(cache_dir: str):
     if not (os.path.isfile(os.path.join(erofs_dir, "mkfs.erofs")) and os.path.isfile(os.path.join(erofs_dir, "fsck.erofs"))):
         erofs_cache = os.path.join(cache_dir, "erofs_arm64")
         os.makedirs(erofs_cache, exist_ok=True)
-        zpath = os.path.join(erofs_cache, "erofs_linux_aarch64.zip")
+        zpath = os.path.join(erofs_cache, "erofs_android_arm64.zip")
         if not os.path.isfile(zpath):
             print(f"Downloading static aarch64 erofs-utils from {EROFS_ARM64_URL} ...")
             req = urllib.request.Request(EROFS_ARM64_URL, headers={"User-Agent": "rodin-ak3-builder"})

@@ -297,17 +297,38 @@ if [ -d /vendor_dlkm/lib/modules ]; then
   fi;
 fi;
 
-# Otherwise extract selectively from /dev/block/mapper/vendor_dlkm$SLOT via fsck.erofs
+# Otherwise mount vendor_dlkm$SLOT read-only natively (fast & zero block-dev fsck quirks),
+# with fallback to dd -> regular file -> fsck.erofs extraction
 if [ -z "$VD_ML_SRC" ]; then
-  ui_print "  Source: block $VDLKM_BLK (via fsck.erofs)";
-  fsck.erofs --extract="$WORK/vd_orig/etc" --no-preserve --path=/etc "$VDLKM_BLK" >&2 2>/dev/null || true;
-  if fsck.erofs --extract="$WORK/vd_orig/modules.load" --no-preserve --path=/lib/modules/modules.load "$VDLKM_BLK" >&2 2>/dev/null; then
+  mkdir -p "$WORK/vd_mnt";
+  if mount -t erofs -o ro "$VDLKM_BLK" "$WORK/vd_mnt" >&2 2>/dev/null; then
+    ui_print "  Source: mounted $VDLKM_BLK (native erofs ro)";
+    [ -d "$WORK/vd_mnt/etc" ] && cp -af "$WORK/vd_mnt/etc" "$WORK/vd_orig/etc";
+    MNT_ML=$(find "$WORK/vd_mnt/lib/modules" -maxdepth 2 -type f -name 'modules.load' 2>/dev/null | head -n1);
+    if [ -n "$MNT_ML" ] && [ -r "$MNT_ML" ]; then
+      cp -f "$MNT_ML" "$WORK/vd_orig/modules.load";
+      VD_ML_SRC="$WORK/vd_orig/modules.load";
+      MNT_DIR=$(dirname "$MNT_ML");
+      [ -f "$MNT_DIR/modules.blocklist" ] && cp -f "$MNT_DIR/modules.blocklist" "$WORK/vd_orig/modules.blocklist" && VD_BL_SRC="$WORK/vd_orig/modules.blocklist";
+      if [ "$MNT_DIR" != "$WORK/vd_mnt/lib/modules" ]; then
+        VD_SUBDIR="lib/modules/$KREL";
+      fi;
+    fi;
+    umount "$WORK/vd_mnt" >&2 2>/dev/null || umount -l "$WORK/vd_mnt" >&2 2>/dev/null || true;
+  fi;
+fi;
+
+if [ -z "$VD_ML_SRC" ]; then
+  ui_print "  Source: copy $VDLKM_BLK -> file (via fsck.erofs)";
+  dd if="$VDLKM_BLK" of="$WORK/vd_orig/orig.img" bs=1048576 2>/dev/null \
+    || abort "! Failed reading $VDLKM_BLK";
+  fsck.erofs --extract="$WORK/vd_orig/etc" --no-preserve --path=/etc "$WORK/vd_orig/orig.img" >&2 2>/dev/null || true;
+  if fsck.erofs --extract="$WORK/vd_orig/modules.load" --no-preserve --path=/lib/modules/modules.load "$WORK/vd_orig/orig.img" >&2 2>/dev/null; then
     VD_ML_SRC="$WORK/vd_orig/modules.load";
-    fsck.erofs --extract="$WORK/vd_orig/modules.blocklist" --no-preserve --path=/lib/modules/modules.blocklist "$VDLKM_BLK" >&2 2>/dev/null && VD_BL_SRC="$WORK/vd_orig/modules.blocklist" || true;
+    fsck.erofs --extract="$WORK/vd_orig/modules.blocklist" --no-preserve --path=/lib/modules/modules.blocklist "$WORK/vd_orig/orig.img" >&2 2>/dev/null && VD_BL_SRC="$WORK/vd_orig/modules.blocklist" || true;
   else
-    # Fallback: full extract to locate nested lib/modules/<krel>/modules.load (e.g. certain HyperOS builds)
     mkdir -p "$WORK/vd_orig/full";
-    fsck.erofs --extract="$WORK/vd_orig/full" --no-preserve "$VDLKM_BLK" >&2 || abort "! Failed extracting $VDLKM_BLK with fsck.erofs";
+    fsck.erofs --extract="$WORK/vd_orig/full" --no-preserve "$WORK/vd_orig/orig.img" >&2 || abort "! Failed extracting vendor_dlkm image with fsck.erofs";
     [ -d "$WORK/vd_orig/full/etc" ] && rm -rf "$WORK/vd_orig/etc" && cp -af "$WORK/vd_orig/full/etc" "$WORK/vd_orig/etc";
     FULL_ML=$(find "$WORK/vd_orig/full/lib/modules" -maxdepth 2 -type f -name 'modules.load' 2>/dev/null | head -n1);
     [ -n "$FULL_ML" ] || abort "! modules.load not found in $VDLKM_BLK";
@@ -320,6 +341,7 @@ if [ -z "$VD_ML_SRC" ]; then
     fi;
     rm -rf "$WORK/vd_orig/full";
   fi;
+  rm -f "$WORK/vd_orig/orig.img";
 fi;
 
 # Stage /vendor_dlkm/etc (preserve target ROM's own /etc verbatim!)
@@ -454,11 +476,14 @@ else
 fi;
 
 blockdev --setrw "$TARGET_VD_BLK" 2>/dev/null || true;
+VD_EXP_SHA=$(sha256sum "$WORK/vendor_dlkm.img" | awk '{print $1}');
 dd if="$WORK/vendor_dlkm.img" of="$TARGET_VD_BLK" bs=4096 2>/dev/null \
   || abort "! Writing vendor_dlkm.img to $TARGET_VD_BLK failed";
 sync;
-fsck.erofs "$TARGET_VD_BLK" >&2 || abort "! Read-back fsck.erofs failed on $TARGET_VD_BLK";
-ui_print "  OK: vendor_dlkm${SLOT} flashed & read-back verified";
+VD_GOT_SHA=$(head -c "$VD_NEW_SZ" "$TARGET_VD_BLK" 2>/dev/null | sha256sum | awk '{print $1}');
+[ "$VD_EXP_SHA" = "$VD_GOT_SHA" ] \
+  || abort "! Read-back SHA256 mismatch on $TARGET_VD_BLK (exp=$VD_EXP_SHA got=$VD_GOT_SHA)";
+ui_print "  OK: vendor_dlkm${SLOT} flashed & SHA256 verified";
 
 # --- 2C. Flash vendor_boot$SLOT ---
 ui_print "- Flashing vendor_boot${SLOT}...";
