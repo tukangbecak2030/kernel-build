@@ -246,6 +246,7 @@ def main():
     ak3_sh_tpl = os.path.join(tpl_dir, "anykernel.sh.in")
     ak3_rodin_src = os.path.join(tpl_dir, "ak3-rodin.sh")
     awk_mod_src = os.path.join(tpl_dir, "rodin_modules.awk")
+    banner_src = os.path.join(tpl_dir, "banner")
 
     ak3_base, ak3_arm64, erofs_dir = ensure_ak3_sources(args.cache_dir)
 
@@ -353,6 +354,11 @@ def main():
         open(ak3_sh_path, "w", encoding="utf-8", newline="\n").write(ak3_sh)
         os.chmod(ak3_sh_path, 0o755)
         subprocess.check_call(["sh", "-n", ak3_sh_path])
+
+        # Stage ASCII banner if present
+        if os.path.isfile(banner_src):
+            banner_txt = open(banner_src, encoding="utf-8").read().replace("\r\n", "\n")
+            open(os.path.join(stage, "banner"), "w", encoding="utf-8", newline="\n").write(banner_txt)
 
         print(f"[4/4] Packing zip -> {args.out_zip} ...")
         write_zip_from_dir(stage, args.out_zip)
