@@ -50,8 +50,9 @@ rodin_init() {
   RAM_MIB=0;
   [ -n "$RAM_KB" ] && RAM_MIB=$((RAM_KB / 1024));
 
-  ui_print "-> Kernel : $KREL";
-  ui_print "-> Slot   : ${SLOT} (${ENV_LABEL})";
+  ui_print "  Version : $KREL";
+  ui_print "  Slot    : ${SLOT} | Mode: ${ENV_LABEL}";
+  ui_print " ";
   rodin_log "release=$KREL slot=$SLOT env=$ENV_LABEL ram_mib=$RAM_MIB";
 
   local req;
@@ -87,7 +88,7 @@ rodin_init() {
 # =========================================================================
 rodin_prepare_boot() {
   local rc part_sz new_sz;
-  ui_print "-> Repacking boot${SLOT}...";
+  ui_print "- [1/4] Preparing boot...";
 
   dd if="$BOOT_BLK" of="$WORK/boot/boot.img" bs=1048576 2>/dev/null \
     || abort "! Failed reading $BOOT_BLK";
@@ -119,7 +120,7 @@ rodin_prepare_boot() {
 rodin_prepare_vendor_boot() {
   local rc part_sz new_sz frag_list f frag patched_frag had_recovery_frag;
   local cpio_src orig_ml orig_ml_rec mod_rel_dir dst_rel_dir dep_prefix orig_bl awk_rc fn mm vb_sum;
-  ui_print "-> Repacking vendor_boot${SLOT}...";
+  ui_print "- [2/4] Preparing vendor_boot...";
 
   dd if="$VBOOT_BLK" of="$WORK/vboot/vendor_boot.img" bs=1048576 2>/dev/null \
     || abort "! Failed reading $VBOOT_BLK";
@@ -263,7 +264,7 @@ rodin_prepare_vendor_boot() {
 rodin_prepare_vendor_dlkm() {
   local vd_ml_src vd_bl_src vd_subdir live_ml live_dir mnt_ml mnt_dir;
   local vd_dep_prefix awk_rc fn mm erofs_magic vd_sum;
-  ui_print "-> Building vendor_dlkm${SLOT}...";
+  ui_print "- [3/4] Building vendor_dlkm...";
 
   vd_ml_src="";
   vd_bl_src="";
@@ -405,14 +406,14 @@ rodin_flash_all() {
   fi;
 
   if [ "$dm_verity_on" = "1" ]; then
-    ui_print "-> Patching vbmeta_vendor${SLOT}...";
+    ui_print "- Patching vbmeta_vendor${SLOT}...";
     [ -n "$VBMETA_VENDOR_BLK" ] || abort "! dm-verity enabled but vbmeta_vendor${SLOT} not found";
     (cd "$AKHOME/tools" && httools_static patch vendor_dlkm "$WORK/vendor_dlkm.img" "$VBMETA_VENDOR_BLK") >&2 \
       || abort "! Failed patching vbmeta_vendor${SLOT}. No boot partitions modified.";
     rodin_log "vbmeta_vendor${SLOT} patched OK";
   fi;
 
-  ui_print "-> Flashing slot ${SLOT}...";
+  ui_print "- [4/4] Flashing & verifying slot ${SLOT}...";
 
   # Flash vendor_dlkm via lptools_static (safe in both Live Android & Recovery)
   target_vd_blk="";
@@ -465,5 +466,6 @@ rodin_flash_all() {
   sync;
   rodin_log "boot${SLOT} flashed OK";
 
-  ui_print "-> Verified OK! Please reboot.";
+  ui_print " ";
+  ui_print "All partitions verified. Please reboot.";
 }

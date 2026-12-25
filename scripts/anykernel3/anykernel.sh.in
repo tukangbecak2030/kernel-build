@@ -3,7 +3,7 @@
 
 ### AnyKernel setup
 properties() { '
-kernel.string=RedPanda Kernel by @Artecxyz
+kernel.string=RedPanda Kernel | Xiaomi rodin
 do.devicecheck=1
 do.modules=0
 do.systemless=0
