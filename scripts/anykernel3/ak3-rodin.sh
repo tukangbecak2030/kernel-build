@@ -50,8 +50,9 @@ rodin_init() {
   RAM_MIB=0;
   [ -n "$RAM_KB" ] && RAM_MIB=$((RAM_KB / 1024));
 
-  ui_print "  Version : $KREL";
-  ui_print "  Slot    : ${SLOT} | Mode: ${ENV_LABEL}";
+  ui_print "  Codename : rodin";
+  ui_print "  Version  : $KREL";
+  ui_print "  Slot     : ${SLOT} | Mode: ${ENV_LABEL}";
   ui_print " ";
   rodin_log "release=$KREL slot=$SLOT env=$ENV_LABEL ram_mib=$RAM_MIB";
 
