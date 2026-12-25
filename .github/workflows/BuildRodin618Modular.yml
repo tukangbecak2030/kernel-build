@@ -6,7 +6,7 @@ on:
       kernel_repo:
         description: "Kernel 6.18 repository URL"
         required: true
-        default: "https://github.com/Artecxyz/kernel_common-6.18.git"
+        default: "https://github.com/tukangbecak2030/kernel_common-6.18.git"
         type: string
       kernel_branch:
         description: "Kernel 6.18 branch"
@@ -16,22 +16,22 @@ on:
       devmod_repo:
         description: "MTK_kernel_device_modules repository URL"
         required: true
-        default: "https://github.com/Artecxyz/MTK_kernel_device_modules-6.18.git"
+        default: "https://github.com/tukangbecak2030/MTK_kernel_device_modules.git"
         type: string
       devmod_branch:
         description: "MTK_kernel_device_modules branch"
         required: true
-        default: "bsp-rodin-v-oss"
+        default: "bsp-rodin-c-oss"
         type: string
       kmod_repo:
         description: "MTK_kernel_modules repository URL"
         required: true
-        default: "https://github.com/Artecxyz/MTK_kernel_modules.git"
+        default: "https://github.com/tukangbecak2030/MTK_kernel_modules.git"
         type: string
       kmod_branch:
         description: "MTK_kernel_modules branch"
         required: true
-        default: "bsp-rodin-v-oss"
+        default: "bsp-rodin-c-oss"
         type: string
 
 permissions:
