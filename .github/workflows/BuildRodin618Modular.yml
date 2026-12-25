@@ -1,4 +1,4 @@
-name: Build Rodin 6.18 Kernel (Modular .ko / 12GB Safe / Dual-ROM)
+name: Build RedPanda 6.18 Kernel (rodin)
 
 on:
   workflow_dispatch:
@@ -240,7 +240,7 @@ jobs:
           ./tools/pahole/pahole --version
           make rustavailable
 
-      - name: Configure & verify Modular Dual-ROM 12GB-safe gki_defconfig
+      - name: Configure & verify gki_defconfig
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/kernel_common-6.18"
@@ -311,6 +311,7 @@ jobs:
           fi
           KREL=$(cat include/config/kernel.release)
           echo "KERNEL_RELEASE=${KREL}" >> "$GITHUB_ENV"
+          echo "KERNEL_VER=${KREL%%-*}" >> "$GITHUB_ENV"
 
       - name: Stage & strip loadable modules (.ko) + build inventory report
         run: |
@@ -567,12 +568,15 @@ jobs:
                   sf.write("```text\n" + report + "```\n")
           PY
 
-      - name: Build flashable AnyKernel3 zip (Option 2A — 12GB/16GB Safe, Dual-ROM)
+      - name: Build flashable AnyKernel3 zip
         run: |
           set -euo pipefail
           KDIR="$GITHUB_WORKSPACE/kernel_common-6.18"
           MOD_STAGE="$GITHUB_WORKSPACE/mod_stage"
-          OUT_ZIP="$GITHUB_WORKSPACE/Rodin-6.18-AnyKernel3-${KERNEL_RELEASE}.zip"
+          BUILD_DATE="$(date +%Y%m%d)"
+          ZIP_BASE="RedPanda-${KERNEL_VER}-rodin-${BUILD_DATE}"
+          OUT_ZIP="$GITHUB_WORKSPACE/${ZIP_BASE}.zip"
+          echo "AK3_ZIP_BASE=${ZIP_BASE}" >> "$GITHUB_ENV"
           python3 "$GITHUB_WORKSPACE/scripts/build_rodin_anykernel3.py" \
             --mod-stage "$MOD_STAGE" \
             --image-lz4 "$KDIR/arch/arm64/boot/Image.lz4" \
@@ -586,16 +590,16 @@ jobs:
       - name: Upload flashable AnyKernel3 zip
         uses: actions/upload-artifact@v4
         with:
-          name: Rodin-6.18-AnyKernel3-${{ env.KERNEL_RELEASE }}
+          name: ${{ env.AK3_ZIP_BASE }}
           path: |
-            Rodin-6.18-AnyKernel3-${{ env.KERNEL_RELEASE }}.zip
-            Rodin-6.18-AnyKernel3-${{ env.KERNEL_RELEASE }}.zip.sha256
+            ${{ env.AK3_ZIP_BASE }}.zip
+            ${{ env.AK3_ZIP_BASE }}.zip.sha256
           if-no-files-found: error
 
       - name: Upload modular kernel + .ko artifacts & reports
         uses: actions/upload-artifact@v4
         with:
-          name: rodin-6.18-modular-${{ env.KERNEL_RELEASE }}
+          name: RedPanda-${{ env.KERNEL_VER }}-rodin-artifacts
           path: |
             kernel_common-6.18/arch/arm64/boot/Image.lz4
             kernel_common-6.18/rodin-6.18-modules.tar.gz

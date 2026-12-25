@@ -1,28 +1,21 @@
 #!/usr/bin/env python3
 """
-Build a ready-to-flash AnyKernel3 .zip for Xiaomi rodin (MT6899) Linux 6.18 Modular (.ko).
+Build a flashable AnyKernel3 .zip for RedPanda Kernel (Xiaomi rodin / MT6899).
 
-Architecture (Option 2A — 12GB & 16GB RAM safe, Dual-ROM HyperOS + AOSP):
-  - Uses official osm0sis/AnyKernel3 scripts + arm64-tools (64-bit aarch64 static binaries
-    required for Cortex-A725 64-bit-only CPUs: busybox, magiskboot, lptools_static,
-    httools_static, snapshotupdater_static)
-  - Bundles static aarch64 mkfs.erofs + fsck.erofs (sekaiacg/erofs-utils) with full
-    --file-contexts SELinux xattr + -zlz4hc,9 support
-  - Stores all stripped 6.18 .ko modules ONCE in a deduplicated pool (rodin618/ko/)
-    plus precomputed depmod/builtin/drop metadata (rodin618/meta/)
-  - On-device anykernel.sh atomically prepares & self-verifies boot, vendor_boot (v4
-    multi-ramdisk preserving DTB/bootconfig/recovery/fstab), and vendor_dlkm (EROFS
-    preserving ROM's /etc/* & SELinux labels) BEFORE writing a single byte to flash.
+Layout inside the resulting .zip:
+  META-INF/                Official osm0sis/AnyKernel3 installer backend
+  Image.lz4                Compressed kernel image (LZ4 legacy, ZIP_STORED)
+  anykernel.sh             Minimal AnyKernel3 entry script
+  modules/ko/*.ko          Deduplicated stripped loadable modules
+  modules/meta/*           Precomputed depmod/builtin/drop metadata & SELinux contexts
+  tools/                   ELF64 AArch64 static tools + ak3-core.sh + ak3-rodin.sh + rodin-modules.awk
 """
 
 import argparse
-import datetime
 import os
 import re
 import shutil
-import stat
 import subprocess
-import sys
 import tarfile
 import tempfile
 import urllib.request
@@ -84,13 +77,13 @@ def ensure_ak3_sources(cache_dir: str):
         shutil.rmtree(ak3_arm64, ignore_errors=True)
         subprocess.check_call(["git", "clone", "--depth=1", "-b", AK3_ARM64_REF, AK3_REPO, ak3_arm64])
 
-    if not (os.path.isfile(os.path.join(erofs_dir, "mkfs.erofs")) and os.path.isfile(os.path.join(erofs_dir, "fsck.erofs"))):
+    if not os.path.isfile(os.path.join(erofs_dir, "mkfs.erofs")):
         erofs_cache = os.path.join(cache_dir, "erofs_arm64")
         os.makedirs(erofs_cache, exist_ok=True)
         zpath = os.path.join(erofs_cache, "erofs_android_arm64.zip")
         if not os.path.isfile(zpath):
             print(f"Downloading static aarch64 erofs-utils from {EROFS_ARM64_URL} ...")
-            req = urllib.request.Request(EROFS_ARM64_URL, headers={"User-Agent": "rodin-ak3-builder"})
+            req = urllib.request.Request(EROFS_ARM64_URL, headers={"User-Agent": "redpanda-ak3-builder"})
             with urllib.request.urlopen(req, timeout=60) as r, open(zpath, "wb") as wf:
                 shutil.copyfileobj(r, wf)
         shutil.rmtree(erofs_dir, ignore_errors=True)
@@ -162,7 +155,7 @@ def load_modular_inputs(args, work_dir: str):
             if tok:
                 drops.add(norm_mod(tok))
 
-    # Sanity check: ensure no CONFIG_KSU or CONFIG_UBSAN_TRAP leaked into zip
+    # Sanity check: ensure forbidden configs do not leak into zip
     for forbidden in ("CONFIG_KSU=y", "CONFIG_UBSAN_TRAP=y", "CONFIG_PANIC_ON_OOPS=y"):
         if re.search(rf"^{re.escape(forbidden)}$", rcfg_text, re.M):
             raise RuntimeError(f"Refusing to package AnyKernel3: forbidden config {forbidden} is set!")
@@ -179,6 +172,7 @@ def load_modular_inputs(args, work_dir: str):
         deps[lname] = rnames
 
     color = {}
+
     def dfs(u):
         color[u] = 1
         for v in deps.get(u, []):
@@ -187,6 +181,7 @@ def load_modular_inputs(args, work_dir: str):
             if color.get(v, 0) == 0:
                 dfs(v)
         color[u] = 2
+
     for k in deps:
         if color.get(k, 0) == 0:
             dfs(k)
@@ -220,24 +215,27 @@ def write_zip_from_dir(src_dir: str, out_zip: str):
                 st = os.stat(full)
                 zi = zipfile.ZipInfo(rel)
                 zi.date_time = (2026, 1, 1, 0, 0, 0)
-                # Preserve POSIX exec mode bits inside zip
                 zi.external_attr = (st.st_mode & 0xFFFF) << 16
-                # Store already-compressed Image.lz4 without re-deflating for faster unzip
                 compress = zipfile.ZIP_STORED if rel.endswith(".lz4") else zipfile.ZIP_DEFLATED
                 with open(full, "rb") as rf:
-                    zf.writestr(zi, rf.read(), compress_type=compress, compresslevel=9 if compress == zipfile.ZIP_DEFLATED else None)
+                    zf.writestr(
+                        zi,
+                        rf.read(),
+                        compress_type=compress,
+                        compresslevel=9 if compress == zipfile.ZIP_DEFLATED else None,
+                    )
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Build Rodin 6.18 Modular AnyKernel3 flashable .zip")
+    ap = argparse.ArgumentParser(description="Build RedPanda Kernel AnyKernel3 flashable .zip for rodin")
     src_grp = ap.add_mutually_exclusive_group(required=True)
-    src_grp.add_argument("--kernel-zip", help="Path to rodin-6.18-modular-*.zip CI artifact")
+    src_grp.add_argument("--kernel-zip", help="Path to modular artifacts .zip")
     src_grp.add_argument("--mod-stage", help="Path to staged modules directory (with --image-lz4, --kernel-release, --resolved-config)")
     ap.add_argument("--image-lz4", help="Path to arch/arm64/boot/Image.lz4 (when using --mod-stage)")
     ap.add_argument("--kernel-release", help="Path to include/config/kernel.release (when using --mod-stage)")
     ap.add_argument("--resolved-config", help="Path to resolved.config (when using --mod-stage)")
     ap.add_argument("--out-zip", required=True, help="Output AnyKernel3 .zip path")
-    ap.add_argument("--cache-dir", default="/home/artecxyz/.cache", help="Cache directory for AnyKernel3 & erofs-utils")
+    ap.add_argument("--cache-dir", default=os.path.expanduser("~/.cache"), help="Cache directory for AnyKernel3 & erofs-utils")
     args = ap.parse_args()
 
     if args.mod_stage and not (args.image_lz4 and args.kernel_release and args.resolved_config):
@@ -246,73 +244,77 @@ def main():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     tpl_dir = os.path.join(script_dir, "anykernel3")
     ak3_sh_tpl = os.path.join(tpl_dir, "anykernel.sh.in")
+    ak3_rodin_src = os.path.join(tpl_dir, "ak3-rodin.sh")
     awk_mod_src = os.path.join(tpl_dir, "rodin_modules.awk")
 
     ak3_base, ak3_arm64, erofs_dir = ensure_ak3_sources(args.cache_dir)
 
-    work = tempfile.mkdtemp(prefix="rodin_ak3_")
+    work = tempfile.mkdtemp(prefix="redpanda_ak3_")
     try:
-        print("[1/4] Loading 6.18 modular kernel & stripped .ko pool...")
+        print("[1/4] Loading kernel image & stripped .ko pool...")
         data = load_modular_inputs(args, work)
         krel = data["krel"]
-        build_date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         print(f"      release={krel}, Image.lz4={os.path.getsize(data['image_lz4_path'])/1048576:.2f} MiB, .ko={len(data['kos'])}")
 
         stage = os.path.join(work, "ak3_stage")
-        os.makedirs(stage, exist_ok=True)
+        tools_dir = os.path.join(stage, "tools")
+        os.makedirs(tools_dir, exist_ok=True)
 
-        print("[2/4] Staging AnyKernel3 core + verified 64-bit arm64 static binaries...")
-        # META-INF + ak3-core.sh + LICENSE from official osm0sis/AnyKernel3
+        print("[2/4] Staging AnyKernel3 core + verified arm64 tools...")
         shutil.copytree(os.path.join(ak3_base, "META-INF"), os.path.join(stage, "META-INF"))
-        os.makedirs(os.path.join(stage, "tools"), exist_ok=True)
-        shutil.copy2(os.path.join(ak3_base, "tools/ak3-core.sh"), os.path.join(stage, "tools/ak3-core.sh"))
+        shutil.copy2(os.path.join(ak3_base, "tools/ak3-core.sh"), os.path.join(tools_dir, "ak3-core.sh"))
         if os.path.isfile(os.path.join(ak3_base, "LICENSE")):
             shutil.copy2(os.path.join(ak3_base, "LICENSE"), os.path.join(stage, "LICENSE"))
 
-        # Copy 64-bit arm64 tools from official osm0sis/AnyKernel3 arm64-tools branch
         static_tools = ["busybox", "magiskboot", "lptools_static", "httools_static", "snapshotupdater_static"]
         dyn_tools = ["fec", "magiskpolicy"]
         for t in static_tools:
-            src = os.path.join(ak3_arm64, t)
-            dst = os.path.join(stage, "tools", t)
-            shutil.copy2(src, dst)
+            dst = os.path.join(tools_dir, t)
+            shutil.copy2(os.path.join(ak3_arm64, t), dst)
             os.chmod(dst, 0o755)
             verify_elf_aarch64(dst, must_be_static=True)
         for t in dyn_tools:
             src = os.path.join(ak3_arm64, t)
             if os.path.isfile(src):
-                dst = os.path.join(stage, "tools", t)
+                dst = os.path.join(tools_dir, t)
                 shutil.copy2(src, dst)
                 os.chmod(dst, 0o755)
                 verify_elf_aarch64(dst, must_be_static=False)
 
-        # Copy 64-bit static aarch64 mkfs.erofs (Android NDK Bionic static; fsck.erofs omitted due to hang on Android)
-        for t in ("mkfs.erofs",):
-            src = os.path.join(erofs_dir, t)
-            dst = os.path.join(stage, "tools", t)
-            shutil.copy2(src, dst)
-            os.chmod(dst, 0o755)
-            verify_elf_aarch64(dst, must_be_static=True)
+        # Static aarch64 mkfs.erofs (fsck.erofs omitted due to hang on Android)
+        mkfs_dst = os.path.join(tools_dir, "mkfs.erofs")
+        shutil.copy2(os.path.join(erofs_dir, "mkfs.erofs"), mkfs_dst)
+        os.chmod(mkfs_dst, 0o755)
+        verify_elf_aarch64(mkfs_dst, must_be_static=True)
         print("      All 8 arm64 tools verified (ELF64 AArch64, core tools statically linked)")
 
-        print("[3/4] Staging deduplicated 6.18 .ko pool, metadata, and anykernel.sh...")
-        rodin_dir = os.path.join(stage, "rodin618")
-        ko_dir = os.path.join(rodin_dir, "ko")
-        meta_dir = os.path.join(rodin_dir, "meta")
+        print("[3/4] Staging Image.lz4, modules/, and AnyKernel3 scripts...")
+        shutil.copy2(data["image_lz4_path"], os.path.join(stage, "Image.lz4"))
+
+        # Modular helper scripts in tools/
+        ak3_rodin_dst = os.path.join(tools_dir, "ak3-rodin.sh")
+        ak3_rodin_txt = open(ak3_rodin_src, encoding="utf-8").read().replace("\r\n", "\n")
+        open(ak3_rodin_dst, "w", encoding="utf-8", newline="\n").write(ak3_rodin_txt)
+        os.chmod(ak3_rodin_dst, 0o755)
+        subprocess.check_call(["sh", "-n", ak3_rodin_dst])
+
+        awk_dst = os.path.join(tools_dir, "rodin-modules.awk")
+        awk_txt = open(awk_mod_src, encoding="utf-8").read().replace("\r\n", "\n")
+        open(awk_dst, "w", encoding="utf-8", newline="\n").write(awk_txt)
+        os.chmod(awk_dst, 0o644)
+
+        # Deduplicated .ko pool & metadata in modules/
+        ko_dir = os.path.join(stage, "modules", "ko")
+        meta_dir = os.path.join(stage, "modules", "meta")
         os.makedirs(ko_dir, exist_ok=True)
         os.makedirs(meta_dir, exist_ok=True)
 
-        shutil.copy2(data["image_lz4_path"], os.path.join(rodin_dir, "Image.lz4"))
-        shutil.copy2(awk_mod_src, os.path.join(rodin_dir, "rodin_modules.awk"))
-
-        # Copy all stripped .ko modules ONCE
         for nm in sorted(data["kos"]):
             info = data["kos"][nm]
             dst = os.path.join(ko_dir, info["fn"])
             shutil.copy2(info["path"], dst)
             os.chmod(dst, 0o644)
 
-        # Write precomputed metadata tables for busybox awk
         open(os.path.join(meta_dir, "kernel.release"), "w", newline="\n").write(krel + "\n")
         with open(os.path.join(meta_dir, "ko_map.txt"), "w", newline="\n") as f:
             for nm in sorted(data["kos"]):
@@ -335,32 +337,22 @@ def main():
             "/vendor_dlkm/etc(/.*)?        u:object_r:vendor_configs_file:s0\n"
         )
 
-        # Optional fallback load lists (only used if a target ROM has missing modules.load)
+        # Optional fallback load lists (only used if target ROM lacks modules.load)
         for fn, url in FALLBACK_LOAD_URLS.items():
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": "rodin-ak3-builder"})
+                req = urllib.request.Request(url, headers={"User-Agent": "redpanda-ak3-builder"})
                 txt = urllib.request.urlopen(req, timeout=15).read().decode("utf-8", "replace")
                 open(os.path.join(meta_dir, fn), "w", newline="\n").write(txt)
             except Exception as e:
                 print(f"      Warning: could not fetch {fn}: {e}")
 
-        # Render anykernel.sh & validate POSIX sh syntax
+        # Render minimal anykernel.sh & validate POSIX sh syntax
         ak3_sh = open(ak3_sh_tpl, encoding="utf-8").read().replace("\r\n", "\n")
-        ak3_sh = ak3_sh.replace("@KREL@", krel).replace("@BUILD_DATE@", build_date)
+        ak3_sh = ak3_sh.replace("@KREL@", krel)
         ak3_sh_path = os.path.join(stage, "anykernel.sh")
         open(ak3_sh_path, "w", encoding="utf-8", newline="\n").write(ak3_sh)
         os.chmod(ak3_sh_path, 0o755)
         subprocess.check_call(["sh", "-n", ak3_sh_path])
-
-        # Write neat banner
-        open(os.path.join(stage, "banner"), "w", encoding="utf-8", newline="\n").write(
-            " ____  ___  ____ ___ _   _    __   _  ___\n"
-            "|  _ \\/ _ \\|  _ \\_ _| \\ | |  / /_ / |( _ )\n"
-            "| |_) | | | | | | | ||  \\| | | '_ \\| |/ _ \\\n"
-            "|  _ <| |_| | |_| | || |\\  | | (_) | | (_) |\n"
-            "|_| \\_\\\\___/|____/___|_| \\_|  \\___/|_|\\___/\n"
-            "  Modular .ko | 12GB/16GB Safe | HyperOS + AOSP\n"
-        )
 
         print(f"[4/4] Packing zip -> {args.out_zip} ...")
         write_zip_from_dir(stage, args.out_zip)

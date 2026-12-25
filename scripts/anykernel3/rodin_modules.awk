@@ -1,5 +1,5 @@
 # Pure POSIX / BusyBox awk module resolver & depmod metadata builder
-# for Xiaomi rodin 6.18 Modular Dual-ROM (HyperOS + AOSP) AnyKernel3.
+# for RedPanda Kernel (Xiaomi rodin / MT6899) AnyKernel3.
 #
 # Required -v variables:
 #   mode       : "ramdisk" or "vendor_dlkm"
