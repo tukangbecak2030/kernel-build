@@ -276,18 +276,20 @@ rodin_prepare_vendor_boot() {
 # PHASE 1C: Build vendor_dlkm.img (EROFS -zlz4hc,9 + SELinux xattrs)
 # =========================================================================
 rodin_prepare_vendor_dlkm() {
-  local vd_ml_src vd_bl_src vd_subdir live_ml live_dir mnt_ml mnt_dir;
+  local vd_accessed vd_ml_src vd_bl_src vd_subdir live_ml live_dir mnt_ml mnt_dir;
   local vd_dep_prefix awk_rc fn mm erofs_magic vd_sum;
   ui_print "- [3/4] Building vendor_dlkm...";
 
+  vd_accessed=0;
   vd_ml_src="";
   vd_bl_src="";
   vd_subdir="lib/modules";
 
   # Prefer reading directly from mounted /vendor_dlkm when available
-  if [ -d /vendor_dlkm/lib/modules ]; then
+  if [ -d /vendor_dlkm/lib/modules ] || [ -d /vendor_dlkm/etc ]; then
     live_ml=$(find /vendor_dlkm/lib/modules -maxdepth 2 -type f -name 'modules.load' 2>/dev/null | head -n1);
     if [ -n "$live_ml" ] && [ -r "$live_ml" ]; then
+      vd_accessed=1;
       rodin_log "vendor_dlkm source: mounted /vendor_dlkm";
       [ -d /vendor_dlkm/etc ] && cp -af /vendor_dlkm/etc "$WORK/vd_orig/etc";
       cp -f "$live_ml" "$WORK/vd_orig/modules.load";
@@ -297,6 +299,10 @@ rodin_prepare_vendor_dlkm() {
       if [ "$live_dir" != "/vendor_dlkm/lib/modules" ]; then
         vd_subdir="lib/modules/$KREL";
       fi;
+    elif [ -d /vendor_dlkm/etc ] && [ -r /vendor_dlkm/etc ]; then
+      vd_accessed=1;
+      rodin_log "vendor_dlkm source: mounted /vendor_dlkm (no modules.load)";
+      cp -af /vendor_dlkm/etc "$WORK/vd_orig/etc";
     fi;
   fi;
 
@@ -304,8 +310,9 @@ rodin_prepare_vendor_dlkm() {
   if [ -z "$vd_ml_src" ]; then
     mkdir -p "$WORK/vd_mnt";
     if mount -t erofs -o ro "$VDLKM_BLK" "$WORK/vd_mnt" >&2 2>/dev/null; then
+      vd_accessed=1;
       rodin_log "vendor_dlkm source: native erofs ro ($VDLKM_BLK)";
-      [ -d "$WORK/vd_mnt/etc" ] && cp -af "$WORK/vd_mnt/etc" "$WORK/vd_orig/etc";
+      [ ! -d "$WORK/vd_orig/etc" ] && [ -d "$WORK/vd_mnt/etc" ] && cp -af "$WORK/vd_mnt/etc" "$WORK/vd_orig/etc";
       mnt_ml=$(find "$WORK/vd_mnt/lib/modules" -maxdepth 2 -type f -name 'modules.load' 2>/dev/null | head -n1);
       if [ -n "$mnt_ml" ] && [ -r "$mnt_ml" ]; then
         cp -f "$mnt_ml" "$WORK/vd_orig/modules.load";
@@ -320,7 +327,16 @@ rodin_prepare_vendor_dlkm() {
     fi;
   fi;
 
-  [ -n "$vd_ml_src" ] || abort "! Could not read modules.load from $VDLKM_BLK. No partitions modified.";
+  [ "$vd_accessed" = "1" ] || abort "! Could not mount or read $VDLKM_BLK. No partitions modified.";
+
+  if [ -z "$vd_ml_src" ]; then
+    if [ -f "$META/fallback.load.vendor_dlkm" ]; then
+      rodin_log "Warning: no modules.load in vendor_dlkm, using fallback list";
+      vd_ml_src="$META/fallback.load.vendor_dlkm";
+    else
+      abort "! Could not read modules.load from $VDLKM_BLK. No partitions modified.";
+    fi;
+  fi;
 
   if [ -d "$WORK/vd_orig/etc" ]; then
     cp -af "$WORK/vd_orig/etc" "$WORK/vd_stage/etc";
