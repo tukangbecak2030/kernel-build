@@ -21,7 +21,7 @@ on:
       devmod_branch:
         description: "MTK_kernel_device_modules branch"
         required: true
-        default: "bsp-rodin-v-oss"
+        default: "bsp-rodin-c-oss"
         type: string
       kmod_repo:
         description: "MTK_kernel_modules repository URL"
@@ -31,7 +31,7 @@ on:
       kmod_branch:
         description: "MTK_kernel_modules branch"
         required: true
-        default: "bsp-rodin-v-oss"
+        default: "bsp-rodin-c-oss"
         type: string
 
 permissions:
