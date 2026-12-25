@@ -283,7 +283,6 @@ jobs:
             CONFIG_GCMA \
             CONFIG_UFS_MEDIATEK_MCQ \
             CONFIG_SCSI_FASTDISCARD \
-            CONFIG_MTD_OOPS \
             CONFIG_XIAOMI_BOOTMONITOR \
             CONFIG_MTK_PGBOOST \
             CONFIG_DEBUG_INFO_BTF_MODULES; do
