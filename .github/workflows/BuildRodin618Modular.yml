@@ -6,12 +6,12 @@ on:
       kernel_repo:
         description: "Kernel 6.18 repository URL"
         required: true
-        default: "https://github.com/tukangbecak2030/kernel.git"
+        default: "https://github.com/Artecxyz/kernel_common-6.18.git"
         type: string
       kernel_branch:
         description: "Kernel 6.18 branch"
         required: true
-        default: "modular-6.18"
+        default: "main"
         type: string
       devmod_repo:
         description: "MTK_kernel_device_modules repository URL"
@@ -21,7 +21,7 @@ on:
       devmod_branch:
         description: "MTK_kernel_device_modules branch"
         required: true
-        default: "modular-6.18"
+        default: "bsp-rodin-v-oss"
         type: string
       kmod_repo:
         description: "MTK_kernel_modules repository URL"
@@ -31,7 +31,7 @@ on:
       kmod_branch:
         description: "MTK_kernel_modules branch"
         required: true
-        default: "modular-6.18"
+        default: "bsp-rodin-v-oss"
         type: string
 
 permissions:
