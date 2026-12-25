@@ -398,10 +398,28 @@ rodin_prepare_vendor_dlkm() {
 }
 
 # =========================================================================
-# PHASE 2: Flash verified images (vendor_dlkm -> vendor_boot -> boot)
+# PHASE 2: Flash & SHA256-verify all 3 partitions (vendor_dlkm -> vendor_boot -> boot)
 # =========================================================================
+rodin_flash_and_verify() {
+  local label="$1" img="$2" blk="$3" sz exp_sha got_sha;
+  sz=$(wc -c < "$img");
+  [ -n "$sz" ] && [ "$sz" -gt 0 ] || abort "! Invalid image size for ${label}";
+
+  blockdev --setrw "$blk" 2>/dev/null || true;
+  exp_sha=$(sha256sum "$img" | awk '{print $1}');
+  dd if="$img" of="$blk" bs=4096 2>/dev/null \
+    || abort "! Writing ${label} failed";
+  sync;
+  blockdev --flushbufs "$blk" 2>/dev/null || true;
+
+  got_sha=$(head -c "$sz" "$blk" 2>/dev/null | sha256sum | awk '{print $1}');
+  [ "$exp_sha" = "$got_sha" ] \
+    || abort "! Read-back SHA256 mismatch on ${label} (exp=${exp_sha} got=${got_sha})";
+  rodin_log "${label} flashed & SHA256 verified (${sz} B, ${exp_sha})";
+}
+
 rodin_flash_all() {
-  local dm_verity_on avb_flags flag_byte target_vd_blk vd_exp_sha vd_got_sha;
+  local dm_verity_on avb_flags flag_byte target_vd_blk;
 
   # Check AVB / dm-verity on vbmeta
   dm_verity_on=0;
@@ -431,7 +449,7 @@ rodin_flash_all() {
 
   ui_print "- [4/4] Flashing & verifying slot ${SLOT}...";
 
-  # Flash vendor_dlkm via lptools_static (safe in both Live Android & Recovery)
+  # Prepare vendor_dlkm target via lptools_static (safe in both Live Android & Recovery)
   target_vd_blk="";
   if [ -d /postinstall/tmp ] && [ "$SLOT_SELECT" = "inactive" ]; then
     snapshotupdater_static update vendor_dlkm "$VD_NEW_SZ" >&2 \
@@ -458,29 +476,9 @@ rodin_flash_all() {
     fi;
   fi;
 
-  blockdev --setrw "$target_vd_blk" 2>/dev/null || true;
-  vd_exp_sha=$(sha256sum "$WORK/vendor_dlkm.img" | awk '{print $1}');
-  dd if="$WORK/vendor_dlkm.img" of="$target_vd_blk" bs=4096 2>/dev/null \
-    || abort "! Writing vendor_dlkm${SLOT} failed";
-  sync;
-  vd_got_sha=$(head -c "$VD_NEW_SZ" "$target_vd_blk" 2>/dev/null | sha256sum | awk '{print $1}');
-  [ "$vd_exp_sha" = "$vd_got_sha" ] \
-    || abort "! Read-back SHA256 mismatch on vendor_dlkm${SLOT}";
-  rodin_log "vendor_dlkm${SLOT} flashed & SHA256 verified ($vd_exp_sha)";
-
-  # Flash vendor_boot
-  blockdev --setrw "$VBOOT_BLK" 2>/dev/null || true;
-  dd if="$WORK/vendor_boot-new.img" of="$VBOOT_BLK" bs=4096 2>/dev/null \
-    || abort "! Writing vendor_boot${SLOT} failed";
-  sync;
-  rodin_log "vendor_boot${SLOT} flashed OK";
-
-  # Flash boot
-  blockdev --setrw "$BOOT_BLK" 2>/dev/null || true;
-  dd if="$WORK/boot-new.img" of="$BOOT_BLK" bs=4096 2>/dev/null \
-    || abort "! Writing boot${SLOT} failed";
-  sync;
-  rodin_log "boot${SLOT} flashed OK";
+  rodin_flash_and_verify "vendor_dlkm${SLOT}" "$WORK/vendor_dlkm.img" "$target_vd_blk";
+  rodin_flash_and_verify "vendor_boot${SLOT}" "$WORK/vendor_boot-new.img" "$VBOOT_BLK";
+  rodin_flash_and_verify "boot${SLOT}" "$WORK/boot-new.img" "$BOOT_BLK";
 
   ui_print " ";
   ui_print "All partitions verified. Please reboot.";
