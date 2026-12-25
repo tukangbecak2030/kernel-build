@@ -201,6 +201,74 @@ def load_modular_inputs(args, work_dir: str):
     }
 
 
+def patch_update_binary(path: str) -> None:
+    """Let ak3-rodin.sh render the unified banner, info block, and Installing... header."""
+    txt = open(path, encoding="utf-8").read().replace("\r\n", "\n")
+    old_block = (
+        'if [ -f banner ]; then\n'
+        '  ui_printfile banner;\n'
+        '  ui_print " " " ";\n'
+        'fi;\n'
+        '\n'
+        'KERNEL_STRING="$(file_getprop anykernel.sh kernel.string)";\n'
+        'ui_print "$KERNEL_STRING";\n'
+        'if [ -f version ]; then\n'
+        '  ui_print " ";\n'
+        '  ui_printfile version;\n'
+        '  ui_print " ";\n'
+        'fi;\n'
+        'ui_print " " "AnyKernel3 by osm0sis @ xda-developers" " ";\n'
+        'grep -oE \'AK_BASE.*\' META-INF/com/google/android/updater-script >&2;\n'
+        'ui_print " ";\n'
+        '\n'
+        'setup_env;\n'
+        '\n'
+        'do_devicecheck;\n'
+        'do_versioncheck;\n'
+        'do_levelcheck;\n'
+        'do_vendorlevelcheck;\n'
+        '\n'
+        'ui_print "Installing...";\n'
+        'ash anykernel.sh;\n'
+        'if [ $? != 0 ]; then\n'
+        '  abort;\n'
+        'fi;\n'
+        '\n'
+        'do_modules;\n'
+        '\n'
+        'debugging;\n'
+        'ui_print " ";\n'
+        'restore_env;\n'
+    )
+    new_block = (
+        'KERNEL_STRING="$(file_getprop anykernel.sh kernel.string)";\n'
+        'echo "AnyKernel3 by osm0sis @ xda-developers" >&2;\n'
+        'grep -oE \'AK_BASE.*\' META-INF/com/google/android/updater-script >&2;\n'
+        '\n'
+        'setup_env;\n'
+        '\n'
+        'do_devicecheck;\n'
+        'do_versioncheck;\n'
+        'do_levelcheck;\n'
+        'do_vendorlevelcheck;\n'
+        '\n'
+        'ash anykernel.sh;\n'
+        'if [ $? != 0 ]; then\n'
+        '  abort;\n'
+        'fi;\n'
+        '\n'
+        'do_modules;\n'
+        '\n'
+        'debugging;\n'
+        'restore_env;\n'
+    )
+    if old_block not in txt:
+        raise RuntimeError("Unexpected META-INF/com/google/android/update-binary layout; cannot patch header block")
+    txt = txt.replace(old_block, new_block, 1)
+    open(path, "w", encoding="utf-8", newline="\n").write(txt)
+    subprocess.check_call(["bash", "-n", path])
+
+
 def write_zip_from_dir(src_dir: str, out_zip: str):
     if os.path.exists(out_zip):
         os.remove(out_zip)
@@ -263,6 +331,7 @@ def main():
 
         print("[2/4] Staging AnyKernel3 core + verified arm64 tools...")
         shutil.copytree(os.path.join(ak3_base, "META-INF"), os.path.join(stage, "META-INF"))
+        patch_update_binary(os.path.join(stage, "META-INF/com/google/android/update-binary"))
         shutil.copy2(os.path.join(ak3_base, "tools/ak3-core.sh"), os.path.join(tools_dir, "ak3-core.sh"))
         if os.path.isfile(os.path.join(ak3_base, "LICENSE")):
             shutil.copy2(os.path.join(ak3_base, "LICENSE"), os.path.join(stage, "LICENSE"))

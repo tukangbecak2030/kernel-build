@@ -5,6 +5,18 @@ rodin_log() {
   echo "[redpanda] $*" >&2;
 }
 
+rodin_print_banner() {
+  local line losrpad;
+  losrpad="";
+  [ "$IN_ANDROID" = "1" ] || [ -e /twres ] || losrpad='| ';
+  if [ -f "$AKHOME/banner" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      ui_print "${losrpad}${line}";
+    done < "$AKHOME/banner";
+    ui_print " ";
+  fi;
+}
+
 rodin_find_part() {
   local name="$1" p;
   for p in \
@@ -50,10 +62,13 @@ rodin_init() {
   RAM_MIB=0;
   [ -n "$RAM_KB" ] && RAM_MIB=$((RAM_KB / 1024));
 
+  rodin_print_banner;
+  ui_print "  RedPanda Kernel | @Artecxyz";
   ui_print "  Codename : rodin";
   ui_print "  Version  : $KREL";
   ui_print "  Slot     : ${SLOT} | Mode: ${ENV_LABEL}";
   ui_print " ";
+  ui_print "Installing...";
   rodin_log "release=$KREL slot=$SLOT env=$ENV_LABEL ram_mib=$RAM_MIB";
 
   local req;
