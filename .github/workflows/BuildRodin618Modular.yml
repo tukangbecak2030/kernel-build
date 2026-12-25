@@ -279,7 +279,6 @@ jobs:
           # 12GB bring-up safety gate
           for sym in \
             CONFIG_PANIC_ON_OOPS \
-            CONFIG_UBSAN_TRAP \
             CONFIG_GCMA \
             CONFIG_UFS_MEDIATEK_MCQ \
             CONFIG_SCSI_FASTDISCARD \

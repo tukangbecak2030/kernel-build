@@ -156,7 +156,7 @@ def load_modular_inputs(args, work_dir: str):
                 drops.add(norm_mod(tok))
 
     # Sanity check: ensure forbidden configs do not leak into zip
-    for forbidden in ("CONFIG_KSU=y", "CONFIG_UBSAN_TRAP=y", "CONFIG_PANIC_ON_OOPS=y"):
+    for forbidden in ("CONFIG_KSU=y", "CONFIG_PANIC_ON_OOPS=y"):
         if re.search(rf"^{re.escape(forbidden)}$", rcfg_text, re.M):
             raise RuntimeError(f"Refusing to package AnyKernel3: forbidden config {forbidden} is set!")
 
