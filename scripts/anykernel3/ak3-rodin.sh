@@ -6,12 +6,10 @@ rodin_log() {
 }
 
 rodin_print_banner() {
-  local line losrpad;
-  losrpad="";
-  [ "$IN_ANDROID" = "1" ] || [ -e /twres ] || losrpad='| ';
+  local line;
   if [ -f "$AKHOME/banner" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
-      ui_print "${losrpad}${line}";
+      ui_print "$line";
     done < "$AKHOME/banner";
     ui_print " ";
   fi;
