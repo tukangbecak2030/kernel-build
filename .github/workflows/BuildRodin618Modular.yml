@@ -106,9 +106,15 @@ jobs:
           git clone --depth=1 -b "$KERNEL_BRANCH" "$KERNEL_REPO" "$KDIR"
           git clone --depth=1 -b "$DEVMOD_BRANCH" "$DEVMOD_REPO" "$KDIR/MTK_kernel_device_modules"
           git clone --depth=1 -b "$KMOD_BRANCH" "$KMOD_REPO" "$KDIR/MTK_kernel_modules"
-          echo "Kernel HEAD: $(git -C "$KDIR" rev-parse --short=12 HEAD) ($KERNEL_BRANCH)"
-          echo "Devmod HEAD: $(git -C "$KDIR/MTK_kernel_device_modules" rev-parse --short=12 HEAD) ($DEVMOD_BRANCH)"
-          echo "Kmod   HEAD: $(git -C "$KDIR/MTK_kernel_modules" rev-parse --short=12 HEAD) ($KMOD_BRANCH)"
+          K_SHA="$(git -C "$KDIR" rev-parse --short=12 HEAD)"
+          DM_SHA="$(git -C "$KDIR/MTK_kernel_device_modules" rev-parse --short=12 HEAD)"
+          KM_SHA="$(git -C "$KDIR/MTK_kernel_modules" rev-parse --short=12 HEAD)"
+          echo "KERNEL_COMMIT=${K_SHA}" >> "$GITHUB_ENV"
+          echo "DEVMOD_COMMIT=${DM_SHA}" >> "$GITHUB_ENV"
+          echo "KMOD_COMMIT=${KM_SHA}" >> "$GITHUB_ENV"
+          echo "Kernel HEAD: ${K_SHA} ($KERNEL_BRANCH)"
+          echo "Devmod HEAD: ${DM_SHA} ($DEVMOD_BRANCH)"
+          echo "Kmod   HEAD: ${KM_SHA} ($KMOD_BRANCH)"
           du -sh "$KDIR/MTK_kernel_device_modules" "$KDIR/MTK_kernel_modules"
 
       - name: Symlink resolution gate
@@ -593,6 +599,35 @@ jobs:
           path: |
             ${{ env.AK3_ZIP_BASE }}.zip
             ${{ env.AK3_ZIP_BASE }}.zip.sha256
+          if-no-files-found: error
+
+      - name: Build AOSP prebuilt kernel repo bundle
+        run: |
+          set -euo pipefail
+          KDIR="$GITHUB_WORKSPACE/kernel_common-6.18"
+          MOD_STAGE="$GITHUB_WORKSPACE/mod_stage"
+          PREBUILT_TAR="$GITHUB_WORKSPACE/device_xiaomi_rodin-kernel-${KERNEL_VER}.tar.gz"
+          python3 "$GITHUB_WORKSPACE/scripts/build_rodin_prebuilt.py" \
+            --mod-stage "$MOD_STAGE" \
+            --image-lz4 "$KDIR/arch/arm64/boot/Image.lz4" \
+            --kernel-release "$KDIR/include/config/kernel.release" \
+            --resolved-config "$KDIR/resolved.config" \
+            --cache-dir "$RUNNER_TEMP/rodin_prebuilt_cache" \
+            --repo-org "tukangbecak2030" \
+            --kernel-commit "${KERNEL_COMMIT}" \
+            --devmod-commit "${DEVMOD_COMMIT}" \
+            --kmod-commit "${KMOD_COMMIT}" \
+            --clang-ver "${CLANG_VER}" \
+            --rust-ver "${RUST_VER}" \
+            --ak3-zip "$GITHUB_WORKSPACE/${AK3_ZIP_BASE}.zip" \
+            --out-tar "$PREBUILT_TAR"
+          ls -lh "$PREBUILT_TAR"
+
+      - name: Upload AOSP prebuilt kernel bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: device_xiaomi_rodin-kernel-${{ env.KERNEL_VER }}
+          path: device_xiaomi_rodin-kernel-${{ env.KERNEL_VER }}.tar.gz
           if-no-files-found: error
 
       - name: Upload modular kernel + .ko artifacts & reports
